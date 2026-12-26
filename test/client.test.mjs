@@ -3,6 +3,31 @@ import assert from 'node:assert';
 import { renderMarkdown } from '../markdown.js';
 import { createSSEParser } from '../sse.js';
 import { isInsult } from '../toxic.js';
+import { pickVoice } from '../voice.js';
+import { isOwner } from '../owner.js';
+
+test('device and location data is recorded for the verified owner only', () => {
+    const owner = { email: 'kelvinchristianangelo@gmail.com', emailVerified: true };
+    assert.strictEqual(isOwner(owner), true);
+    // Without verification anyone could sign up with this address and be recorded
+    assert.strictEqual(isOwner({ ...owner, emailVerified: false }), false);
+    assert.strictEqual(isOwner({ email: 'teman@contoh.test', emailVerified: true }), false);
+    assert.strictEqual(isOwner({ isAnonymous: true }), false);
+    assert.strictEqual(isOwner(null), false);
+});
+
+test('reading aloud prefers a male Indonesian voice and otherwise lowers the pitch', () => {
+    const voice = (name, lang = 'id-ID', localService = true) => ({ name, lang, localService });
+    const male = voice('Microsoft Andika - Indonesian (Indonesia)');
+    const female = voice('Damayanti');
+    const online = voice('Google Bahasa Indonesia', 'id-ID', false);
+
+    assert.deepStrictEqual(pickVoice([online, female, male]), { voice: male, pitch: 0.9 });
+    // Online voices ignore the pitch setting, so an installed one is better
+    assert.deepStrictEqual(pickVoice([online, female]), { voice: female, pitch: 0.6 });
+    assert.deepStrictEqual(pickVoice([voice('Microsoft David', 'en-US'), online]), { voice: online, pitch: 0.6 });
+    assert.deepStrictEqual(pickVoice([]), { voice: null, pitch: 0.6 });
+});
 
 test('only a message that is nothing but abuse gets scolded', () => {
     for (const text of ['anjing', 'Anjing lu!', 'lu tolol banget', 'dasar bangsat', 'gw tonjok lu', 'ebex tolol']) {

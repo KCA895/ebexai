@@ -1,8 +1,22 @@
 // Speaking answers aloud and typing by voice, using what the browser already has.
 
-export const canSpeak = 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
-const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+const browser = typeof window === 'undefined' ? {} : window;
+export const canSpeak = 'speechSynthesis' in browser && 'SpeechSynthesisUtterance' in browser;
+const Recognition = browser.SpeechRecognition || browser.webkitSpeechRecognition;
 export const canListen = !!Recognition;
+
+// EBEX is a man. Few devices ship a male Indonesian voice, so any other voice is pitched down.
+const MALE_NAME = /andika|ardi|\bmale\b|pria|laki/i;
+
+export function pickVoice(voices) {
+    const indonesian = voices.filter((v) => /^id([-_]|$)/i.test(v.lang));
+    const male = indonesian.find((v) => MALE_NAME.test(v.name));
+    if (male) return { voice: male, pitch: 0.9 };
+    return { voice: indonesian.find((v) => v.localService) || indonesian[0] || null, pitch: 0.6 };
+}
+
+// The voice list loads late in some browsers; asking early has it ready by the first answer.
+if (canSpeak) browser.speechSynthesis.getVoices();
 
 let speaking = null;   // { onEnd } of the answer being read
 
@@ -21,9 +35,13 @@ export function speak(text, onEnd) {
     if (!parts.length) return onEnd();
     const current = { onEnd };
     speaking = current;
+    const { voice, pitch } = pickVoice(window.speechSynthesis.getVoices());
     parts.forEach((part, index) => {
         const utterance = new SpeechSynthesisUtterance(part);
         utterance.lang = 'id-ID';
+        if (voice) utterance.voice = voice;
+        utterance.pitch = pitch;
+        utterance.rate = 0.95;   // EBEX is in no hurry
         const done = () => {
             if (speaking === current && index === parts.length - 1) {
                 speaking = null;

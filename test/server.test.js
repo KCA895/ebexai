@@ -63,6 +63,43 @@ test('reports 429 when every model is out of quota', async () => {
     });
 });
 
+const picture = 'data:image/jpeg;base64,AAAA';
+
+test('a follow-up about a picture still gets an answer when the vision model is out of quota', async () => {
+    const used = [];
+    const fetchImpl = async (url, options) => {
+        const sent = JSON.parse(options.body);
+        used.push({ model: sent.model, hasPicture: typeof sent.messages.at(-1).content !== 'string' });
+        return used.length === 1 ? new Response('limit', { status: 429 }) : new Response(sse);
+    };
+    await withServer({ fetchImpl }, async (base) => {
+        const res = await ask(base, { ...hello, image: picture, recall: true });
+        assert.strictEqual(res.status, 200);
+        assert.match(await res.text(), /halo/);
+    });
+    assert.deepStrictEqual(used, [
+        { model: 'qwen/qwen3.8-27b', hasPicture: true },
+        { model: 'openai/gpt-oss-120b', hasPicture: false }
+    ]);
+});
+
+test('a newly sent picture is never silently dropped', async () => {
+    let calls = 0;
+    const fetchImpl = async () => { calls++; return new Response('limit', { status: 429 }); };
+    await withServer({ fetchImpl }, async (base) => {
+        assert.strictEqual((await ask(base, { ...hello, image: picture })).status, 429);
+    });
+    assert.strictEqual(calls, 1);
+});
+
+test('a request with a picture carries less history', () => {
+    const messages = Array.from({ length: 10 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: 'x'.repeat(900) }));
+    messages.push({ role: 'user', content: 'ini apa?' });
+    const plain = buildConversation({ messages }).messages.length;
+    const withPicture = buildConversation({ messages, image: picture }).messages.length;
+    assert.ok(withPicture < plain, `${withPicture} should be less than ${plain}`);
+});
+
 test('limits how often one user can ask', async () => {
     await withServer({ env: { ...env, RATE_PER_USER: '2' }, fetchImpl: async () => new Response(sse) }, async (base) => {
         await (await ask(base, hello)).text();
@@ -144,6 +181,9 @@ test('token verifier accepts its own project only', async () => {
     assert.deepStrictEqual(await verify(await sign('mine')), { uid: 'abc', guest: false });
     const anonymous = await sign('mine', '1h', { firebase: { sign_in_provider: 'anonymous' } });
     assert.deepStrictEqual(await verify(anonymous), { uid: 'abc', guest: true });
+    // A guest who has since connected a Google account is a member, not a guest
+    const linked = await sign('mine', '1h', { firebase: { sign_in_provider: 'anonymous', identities: { 'google.com': ['1'] } } });
+    assert.deepStrictEqual(await verify(linked), { uid: 'abc', guest: false });
     await assert.rejects(async () => verify(await sign('other')));
     await assert.rejects(async () => verify(await sign('mine', Math.floor(Date.now() / 1000) - 10)));
 });

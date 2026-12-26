@@ -13,7 +13,7 @@ const { createLimiter } = require('./lib/limit');
 // Only these files are ever served, so .env and source code stay private.
 const PUBLIC_FILES = [
     'index.html', 'dashboard.html', 'styles.css', 'app.js', 'chat-manager.js',
-    'tracking.js', 'markdown.js', 'sse.js', 'voice.js', 'toxic.js', 'sw.js', 'manifest.webmanifest',
+    'tracking.js', 'markdown.js', 'sse.js', 'voice.js', 'toxic.js', 'owner.js', 'sw.js', 'manifest.webmanifest',
     'IMG_20241005_231150.jpg', 'icons/icon-192.png', 'icons/icon-512.png',
     'icons/icon-maskable-512.png', 'icons/screen-hp.jpg', 'icons/screen-laptop.jpg'
 ];
@@ -110,9 +110,17 @@ function createApp({ env = process.env, verifyToken, fetchImpl, log = console } 
         const abort = new AbortController();
         res.on('close', () => abort.abort());
 
-        const result = await openStream({
+        let result = await openStream({
             targets, messages: conversation.messages, signal: abort.signal, fetchImpl, log
         });
+        // "recall" marks an earlier picture sent along again. If it cannot be looked at,
+        // the new question is still worth answering without it.
+        if (!result.ok && conversation.vision && req.body.recall === true && !abort.signal.aborted) {
+            result = await openStream({
+                targets: buildTargets(env), messages: buildConversation({ messages: req.body.messages }).messages,
+                signal: abort.signal, fetchImpl, log
+            });
+        }
         if (abort.signal.aborted) return;
         if (!result.ok) {
             if (result.status === 429) return tooMany(res, result.retryAfter, 'quota');

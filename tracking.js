@@ -1,5 +1,5 @@
 // Device and location data for the admin dashboard.
-// Only called after the user has explicitly agreed (see the consent dialog).
+// Only called for the site owner's own account (see owner.js).
 import { doc, setDoc, serverTimestamp } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js';
 
 export async function collectUserData(db, user, sessionId) {

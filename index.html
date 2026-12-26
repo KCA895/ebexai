@@ -25,7 +25,7 @@
             window.dispatchEvent(new Event('ebex-installable'));
         });
     </script>
-    <link rel="stylesheet" href="styles.css?v=20261226f">
+    <link rel="stylesheet" href="styles.css?v=20261226g">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;700&display=swap" rel="stylesheet">
@@ -135,8 +135,8 @@
             </div>
 
             <button type="button" class="btn-install install-side" onclick="installApp()" hidden></button>
+            <button type="button" id="save-google" class="btn-google save-google" onclick="saveWithGoogle()" hidden>Simpan chat dengan Google</button>
             <div class="sidebar-footer">
-                <button type="button" onclick="openConsent()" class="link-btn">Privasi</button>
                 <button onclick="logout()" class="btn-sidebar-action">
                     <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
                         <path d="M7.5 17.5H4.16667C3.72464 17.5 3.30072 17.3244 2.98816 17.0118C2.67559 16.6993 2.5 16.2754 2.5 15.8333V4.16667C2.5 3.72464 2.67559 3.30072 2.98816 2.98816C3.30072 2.67559 3.72464 2.5 4.16667 2.5H7.5M13.3333 14.1667L17.5 10M17.5 10L13.3333 5.83333M17.5 10H7.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
@@ -210,15 +210,6 @@
         </div>
     </div>
 
-    <!-- Privacy consent -->
-    <div id="consent-modal" class="cookie-bar" role="dialog" aria-label="Cookie" hidden>
-        <p>Kami pakai cookie, dan mencatat IP (termasuk IP asli saat pakai VPN), lokasi, serta data perangkat. Admin bisa melihatnya.</p>
-        <div class="cookie-actions">
-            <button type="button" class="btn-secondary" onclick="answerConsent(false)">Tolak</button>
-            <button type="button" class="btn-primary" onclick="answerConsent(true)">Terima semua</button>
-        </div>
-    </div>
-
     <div id="install-help" class="cookie-bar" role="dialog" aria-label="Pasang aplikasi" hidden>
         <p id="install-steps"></p>
         <div class="cookie-actions">
@@ -227,7 +218,7 @@
     </div>
 
     <!-- Firebase SDKs -->
-    <script src="config.js?v=20261226f"></script>
-    <script type="module" src="app.js?v=20261226f"></script>
+    <script src="config.js?v=20261226g"></script>
+    <script type="module" src="app.js?v=20261226g"></script>
 </body>
 </html>

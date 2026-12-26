@@ -1,6 +1,6 @@
 // Firebase Configuration (public by design; access is controlled by firestore.rules)
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js';
-import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, signInWithPopup, GoogleAuthProvider, signInAnonymously, onAuthStateChanged, signOut } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js';
+import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, signInWithPopup, GoogleAuthProvider, signInAnonymously, onAuthStateChanged, signOut, linkWithPopup, signInWithCredential } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js';
 import { getFirestore, collection, addDoc, query, where, getDocs, updateDoc, deleteDoc, doc, serverTimestamp, orderBy } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js';
 import { getAnalytics } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-analytics.js';
 import { initializeAppCheck, ReCaptchaV3Provider } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-app-check.js';
@@ -11,6 +11,7 @@ import { createSSEParser } from './sse.js';
 import { collectUserData } from './tracking.js';
 import { canSpeak, canListen, speak, stopSpeaking, listen } from './voice.js';
 import { isInsult } from './toxic.js';
+import { isOwner } from './owner.js';
 
 const firebaseConfig = {
     apiKey: "AIzaSyBAWba58DN7kAWdI0vcHVIVuiOxXX6ZbBY",
@@ -48,7 +49,6 @@ if (APP_CHECK_SITE_KEY) {
 const auth = getAuth(app);
 const db = getFirestore(app);
 
-const CONSENT_KEY = 'ebex_consent_v1';
 const BOT_AVATAR = '<div class="message-icon bot-avatar"><img src="IMG_20241005_231150.jpg" alt="EBEX AI" /></div>';
 
 let currentUser = null;
@@ -57,7 +57,8 @@ let userDataCollected = false;
 let analyticsStarted = false;
 let activeRequest = null;   // AbortController of the reply being written
 let pendingImage = null;    // image waiting to be sent
-let lastImage = null;       // kept so "Ulangi" can resend it
+let lastImage = null;       // the chat's latest picture, so it can be asked about again
+const IMAGE_FOLLOW_UPS = 2; // how many later questions still carry it
 let loadToken = 0;
 let chatLoading = Promise.resolve();
 let preparing = false;     // a message is being taken from the input box
@@ -176,6 +177,38 @@ window.googleLogin = () => {
 
 window.anonymousLogin = () => runAuth(() => signInAnonymously(auth));
 
+// A guest connects Google to the same account, so the chats stay.
+window.saveWithGoogle = async () => {
+    if (!currentUser?.isAnonymous) return;
+    if (IN_APP_BROWSER.test(navigator.userAgent)) {
+        return alert('Login Google tidak bisa di browser bawaan aplikasi. Buka ebex.chat di Chrome atau Safari.');
+    }
+    const button = $('save-google');
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    button.disabled = true;
+    try {
+        await linkWithPopup(currentUser, provider);
+        await currentUser.getIdToken(true);   // the server must stop seeing a guest
+        button.hidden = true;
+    } catch (error) {
+        if (error.code === 'auth/credential-already-in-use') {
+            if (confirm('Akun Google itu sudah pernah dipakai di EBEX. Masuk ke akun itu? Chat tamu ini tidak ikut pindah.')) {
+                const credential = GoogleAuthProvider.credentialFromError(error);
+                activeRequest?.abort();
+                await signOut(auth);
+                await signInWithCredential(auth, credential).catch(authError);
+            }
+        } else if (error.code === 'auth/email-already-in-use') {
+            alert('Email itu sudah terdaftar pakai password. Keluar, lalu masuk dengan email tersebut.');
+        } else if (!['auth/popup-closed-by-user', 'auth/cancelled-popup-request'].includes(error.code)) {
+            alert(AUTH_ERRORS[error.code] || `Gagal menyambungkan Google (${error.code || error.message}).`);
+        }
+    } finally {
+        button.disabled = false;
+    }
+};
+
 window.logout = async () => {
     if (currentUser?.isAnonymous
         && !confirm('Kamu masuk sebagai tamu. Kalau keluar, chat ini tidak bisa dibuka lagi. Tetap keluar?')) return;
@@ -197,6 +230,7 @@ onAuthStateChanged(auth, async (user) => {
 
     $('auth-container').style.display = user ? 'none' : 'flex';
     $('chat-container').style.display = user ? 'flex' : 'none';
+    $('save-google').hidden = !user?.isAnonymous;
     if (!user) {
         $('password').value = '';
         if ($('password').type === 'text') $('toggle-password').click();   // hide it again
@@ -209,7 +243,6 @@ onAuthStateChanged(auth, async (user) => {
         $('chat-search').value = '';
         $('chat-title').textContent = 'Chat baru';
         resetChatList();
-        $('consent-modal').hidden = true;
         return;
     }
 
@@ -217,8 +250,7 @@ onAuthStateChanged(auth, async (user) => {
     // On small screens start with the sidebar closed so it does not cover the chat
     if (window.innerWidth <= 1024) $('chat-sidebar').classList.add('collapsed');
 
-    if (storage.get(CONSENT_KEY) === null) window.openConsent();
-    else applyConsent();
+    recordOwner();
 
     initChatManager(db, user.uid);
     chatLoading = openLastChat();
@@ -276,10 +308,10 @@ window.addEventListener('appinstalled', () => {
 });
 showInstallButtons();
 
-// ========== PRIVACY CONSENT ==========
+// ========== OWNER-ONLY RECORDING ==========
 
-function applyConsent() {
-    if (!currentUser || storage.get(CONSENT_KEY) !== 'yes') return;
+function recordOwner() {
+    if (!isOwner(currentUser)) return;
     if (!analyticsStarted) {
         analyticsStarted = true;
         try { getAnalytics(app); } catch (e) { /* blocked by the browser */ }
@@ -292,14 +324,6 @@ function applyConsent() {
         });
     }
 }
-
-window.openConsent = () => { $('consent-modal').hidden = false; };
-
-window.answerConsent = (agreed) => {
-    storage.set(CONSENT_KEY, agreed ? 'yes' : 'no');
-    $('consent-modal').hidden = true;
-    applyConsent();
-};
 
 // ========== SENDING MESSAGES ==========
 
@@ -345,7 +369,7 @@ async function takeDraft() {
     resizeInput();
     pendingImage = null;
     showImagePreview();
-    lastImage = image ? { chatId, data: image } : null;
+    if (image) lastImage = { chatId, data: image, followUps: IMAGE_FOLLOW_UPS };
     return { chatId, message, image };
 }
 
@@ -370,9 +394,17 @@ window.sendMessage = async () => {
         return;
     }
 
-    await streamReply(chatId, image, saved);
+    const recalled = image ? null : recallImage(chatId);
+    await streamReply(chatId, image || recalled, saved, !!recalled);
     if (!('ontouchstart' in window)) $('chat-input').focus();
 };
+
+// The model remembers nothing between requests, so a follow-up question has to bring the picture.
+function recallImage(chatId) {
+    if (lastImage?.chatId !== chatId || lastImage.followUps <= 0) return null;
+    lastImage.followUps--;
+    return lastImage.data;
+}
 
 window.handleKeyPress = (event) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
@@ -399,9 +431,13 @@ function collectHistory() {
 }
 
 function errorText(status, info) {
-    if (info?.code === 'quota') return 'aduh, jatah AI gratis lagi abis. coba lagi ntar deh.';
+    if (info?.code === 'quota') {
+        return info.retryAfter > 0 && info.retryAfter <= 90
+            ? `gw lagi kewalahan. coba lagi ${info.retryAfter} detik lagi.`
+            : 'aduh, jatah AI gratis lagi abis. coba lagi ntar deh.';
+    }
     if (info?.code === 'daily_limit') return 'jatah lu hari ini udah abis. besok lagi ya, gw mau tidur.';
-    if (info?.code === 'guest_limit') return 'jatah tamu hari ini udah abis. masuk pakai Google atau email biar bisa lanjut.';
+    if (info?.code === 'guest_limit') return 'jatah tamu hari ini udah abis. buka menu, tekan "Simpan chat dengan Google", biar bisa lanjut.';
     if (status === 429) return `pelan-pelan napa. tunggu ${info?.retryAfter || 60} detik.`;
     if (status === 401) return 'sesi lu abis. logout terus masuk lagi deh.';
     if (info?.code === 'bad_image') return 'gambarnya kegedean atau gak kebaca. ganti yang lain deh.';
@@ -409,7 +445,7 @@ function errorText(status, info) {
 }
 
 // Returns true when a reply (complete or stopped half-way) was received.
-async function streamReply(chatId, image, previousSave) {
+async function streamReply(chatId, image, previousSave, recall = false) {
     const controller = new AbortController();
     activeRequest = controller;
     setBusy(true);
@@ -441,7 +477,7 @@ async function streamReply(chatId, image, previousSave) {
         const response = await fetch(CHAT_URL, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-            body: JSON.stringify({ messages: history, ...(image && { image }) }),
+            body: JSON.stringify({ messages: history, ...(image && { image, recall }) }),
             signal: controller.signal
         });
         if (!response.ok) {
@@ -499,10 +535,12 @@ window.regenerateReply = async (button) => {
     }
     const oldId = node.dataset.docId;
     const question = node.previousElementSibling;
-    const image = question?.dataset.image && lastImage?.chatId === chatId ? lastImage.data : null;
+    const recall = !question?.dataset.image;
+    const usesImage = !recall || lastImage?.followUps < IMAGE_FOLLOW_UPS;
+    const image = usesImage && lastImage?.chatId === chatId ? lastImage.data : null;
 
     node.remove();
-    const ok = await streamReply(chatId, image);
+    const ok = await streamReply(chatId, image, undefined, recall);
     if (getCurrentChatId() !== chatId) return;
     if (ok && oldId) {
         await deleteDoc(doc(db, 'chats', chatId, 'messages', oldId)).catch(() => {});
@@ -706,7 +744,7 @@ window.deleteCurrentChat = async () => {
 
 async function prepareImage(file) {
     const bitmap = await createImageBitmap(file);
-    const scale = Math.min(1, 1280 / Math.max(bitmap.width, bitmap.height));
+    const scale = Math.min(1, 1024 / Math.max(bitmap.width, bitmap.height));
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(bitmap.width * scale);
     canvas.height = Math.round(bitmap.height * scale);
