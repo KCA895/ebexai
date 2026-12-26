@@ -8,7 +8,8 @@
     <meta name="theme-color" content="#ffffff">
     <link rel="manifest" href="manifest.webmanifest">
     <link rel="icon" href="icons/icon-192.png">
-    <link rel="apple-touch-icon" href="icons/icon-192.png">
+    <link rel="apple-touch-icon" href="icons/icon-maskable-512.png">
+    <meta name="apple-mobile-web-app-title" content="EbexAI">
     <script>
         // Set the theme before the first paint so dark mode never flashes white
         (function () {
@@ -17,8 +18,14 @@
             var dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
             document.documentElement.dataset.theme = saved || (dark ? 'dark' : 'light');
         })();
+        // Chrome announces "installable" early, before app.js has loaded
+        window.addEventListener('beforeinstallprompt', function (event) {
+            event.preventDefault();
+            window.ebexInstallPrompt = event;
+            window.dispatchEvent(new Event('ebex-installable'));
+        });
     </script>
-    <link rel="stylesheet" href="styles.css?v=20261226b">
+    <link rel="stylesheet" href="styles.css?v=20261226d">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;700&display=swap" rel="stylesheet">
@@ -35,42 +42,43 @@
                 <p class="subtitle">asisten paling males, tapi tetep dijawab.</p>
             </div>
 
-            <!-- Email/Password Login -->
-            <div id="email-auth" class="auth-section">
-                <div class="input-group">
-                    <input type="email" id="email" placeholder="Email" aria-label="Email" autocomplete="email" />
-                </div>
-                <div class="input-group">
-                    <input type="password" id="password" placeholder="Password" aria-label="Password" autocomplete="current-password" />
-                </div>
-                <button onclick="emailLogin()" class="btn-primary">Masuk</button>
-                <button onclick="emailSignup()" class="btn-secondary">Buat akun</button>
-            </div>
-
-            <div class="divider">atau</div>
-
-            <!-- Social Login -->
-            <div class="social-buttons">
-                <button onclick="googleLogin()" class="btn-google">
-                    <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+            <button type="button" class="btn-google" onclick="googleLogin()">
+                <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
                         <path d="M18.1711 8.36788H17.5V8.33329H10V11.6666H14.7095C14.0225 13.6069 12.1761 15 10 15C7.23883 15 5.00008 12.7612 5.00008 9.99996C5.00008 7.23871 7.23883 4.99996 10 4.99996C11.2745 4.99996 12.4342 5.48079 13.317 6.26621L15.6742 3.90913C14.1858 2.52204 12.195 1.66663 10 1.66663C5.39758 1.66663 1.66675 5.39746 1.66675 9.99996C1.66675 14.6025 5.39758 18.3333 10 18.3333C14.6026 18.3333 18.3334 14.6025 18.3334 9.99996C18.3334 9.44121 18.2759 8.89579 18.1711 8.36788Z" fill="#FFC107"/>
                         <path d="M2.62756 6.12121L5.36548 8.12913C6.10631 6.29496 7.90048 4.99996 10.0001 4.99996C11.2746 4.99996 12.4343 5.48079 13.3171 6.26621L15.6743 3.90913C14.1859 2.52204 12.1951 1.66663 10.0001 1.66663C6.79923 1.66663 4.02339 3.47371 2.62756 6.12121Z" fill="#FF3D00"/>
                         <path d="M9.99992 18.3334C12.1524 18.3334 14.1083 17.5096 15.5871 16.17L13.0079 13.9875C12.1431 14.6452 11.0864 15.0009 9.99992 15C7.83242 15 5.99209 13.6179 5.29876 11.6892L2.58167 13.7829C3.96084 16.4817 6.76126 18.3334 9.99992 18.3334Z" fill="#4CAF50"/>
                         <path d="M18.1712 8.36796H17.5V8.33337H10V11.6667H14.7096C14.3809 12.5902 13.7889 13.3972 13.007 14.0003L13.0079 13.9996L15.5871 16.182C15.4046 16.3479 18.3334 14.1667 18.3334 10C18.3334 9.44129 18.2758 8.89587 18.1712 8.36796Z" fill="#1976D2"/>
                     </svg>
-                    <span>Google</span>
-                </button>
-                <button onclick="anonymousLogin()" class="btn-anonymous">
-                    <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
-                        <path d="M10 10C12.0711 10 13.75 8.32107 13.75 6.25C13.75 4.17893 12.0711 2.5 10 2.5C7.92893 2.5 6.25 4.17893 6.25 6.25C6.25 8.32107 7.92893 10 10 10Z" stroke="currentColor" stroke-width="1.5"/>
-                        <path d="M3.75 17.5C3.75 14.7386 6.23858 12.5 9.25 12.5H10.75C13.7614 12.5 16.25 14.7386 16.25 17.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-                    </svg>
-                    <span>Tamu</span>
-                </button>
-            </div>
+                <span>Lanjutkan dengan Google</span>
+            </button>
 
-            <p class="auth-note">Chat kamu disimpan dan bisa dilihat admin EbexAI. Jangan kirim data rahasia.</p>
-            <button type="button" class="link-btn" onclick="toggleTheme()">Ganti mode terang / gelap</button>
+            <div class="divider">atau</div>
+
+            <form id="auth-form" novalidate>
+                <div class="input-group">
+                    <input type="email" id="email" name="email" placeholder="Email" aria-label="Email" autocomplete="email" />
+                </div>
+                <div class="input-group password-group">
+                    <input type="password" id="password" name="password" placeholder="Password" aria-label="Password" autocomplete="current-password" autocapitalize="off" spellcheck="false" />
+                    <button type="button" id="toggle-password" class="eye-btn" aria-pressed="false" aria-label="Tampilkan password" title="Tampilkan password">
+                        <svg class="eye-on" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+                        <svg class="eye-off" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.9 5.2A9.6 9.6 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-2.7 3.6M6.6 6.6A17 17 0 0 0 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2M3 3l18 18"/></svg>
+                    </button>
+                </div>
+                <button type="button" id="forgot-password" class="link-btn forgot">Lupa password?</button>
+                <p id="auth-message" class="auth-message" role="alert" hidden></p>
+                <button type="submit" id="auth-submit" class="btn-primary">Masuk</button>
+            </form>
+
+            <p class="auth-switch">
+                <span id="auth-switch-text">Belum punya akun?</span>
+                <button type="button" id="auth-switch" class="btn-secondary">Buat akun</button>
+            </p>
+            <button type="button" class="link-btn" onclick="anonymousLogin()">Coba dulu sebagai tamu</button>
+            <button type="button" class="btn-install" onclick="installApp()" hidden></button>
+
+            <p class="auth-note">Chat disimpan dan bisa dilihat admin. Jangan kirim data rahasia.</p>
+            <button type="button" class="link-btn" onclick="toggleTheme()">Mode terang / gelap</button>
         </div>
     </div>
 
@@ -126,6 +134,7 @@
                 </div>
             </div>
 
+            <button type="button" class="btn-install install-side" onclick="installApp()" hidden></button>
             <div class="sidebar-footer">
                 <button type="button" onclick="openConsent()" class="link-btn">Privasi</button>
                 <button onclick="logout()" class="btn-sidebar-action">
@@ -168,19 +177,7 @@
                 </div>
             </div>
 
-            <div id="chat-messages" class="chat-messages">
-            <div class="welcome-message">
-                <div class="ebex-pet" role="button" tabindex="0" onclick="wakePet(this)" aria-label="Colek EBEX">
-                    <div class="pet-zzz"><span>z</span><span>z</span><span>z</span></div>
-                    <div class="pet-body">
-                        <img src="IMG_20241005_231150.jpg" alt="EBEX AI lagi bobok" />
-                    </div>
-                </div>
-                <h3>ebex lagi bobok...</h3>
-                <p>colek aja kalo butuh. males sih, tapi tetep gw bangun.</p>
-                <p style="font-size: 14px; margin-top: 8px; opacity: 0.75;">ketik pesan buat bangunin gw.</p>
-            </div>
-        </div>
+            <div id="chat-messages" class="chat-messages"></div>
 
             <div class="chat-input-container">
                 <div id="image-preview" class="image-preview" hidden>
@@ -199,6 +196,9 @@
                         placeholder="Tulis pesan..."
                         onkeydown="handleKeyPress(event)"
                     ></textarea>
+                    <button type="button" id="btn-mic" onclick="toggleMic()" class="btn-mic" title="Bicara" aria-label="Bicara" hidden>
+                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+                    </button>
                     <button id="btn-send" onclick="sendMessage()" class="btn-send" title="Kirim" aria-label="Kirim">
                         <svg class="icon-send" width="20" height="20" viewBox="0 0 20 20" fill="none">
                             <path d="M2.5 10L17.5 2.5L10 17.5L8.33333 10.8333L2.5 10Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
@@ -211,28 +211,23 @@
     </div>
 
     <!-- Privacy consent -->
-    <div id="consent-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="consent-title" hidden>
-        <div class="modal-box">
-            <h3 id="consent-title">Izin dulu ya</h3>
-            <p>Chat kamu disimpan supaya riwayatnya bisa dibuka lagi, dan <strong>admin EbexAI bisa melihatnya</strong>. Teks dan gambar yang kamu kirim diproses oleh penyedia AI (Groq).</p>
-            <p>Kalau kamu <strong>setuju</strong>, kami juga mencatat untuk keamanan:</p>
-            <ul>
-                <li>alamat IP, perkiraan lokasi (kota) dan penyedia internet</li>
-                <li>deteksi VPN, <strong>termasuk IP asli di balik VPN</strong></li>
-                <li>jenis perangkat, browser, layar, zona waktu, baterai, jaringan</li>
-                <li>sidik perangkat dan ID yang tersimpan di browser ini</li>
-                <li>statistik pemakaian (Google Analytics)</li>
-            </ul>
-            <p>Admin bisa melihat data itu. Kalau kamu menolak, chat tetap bisa dipakai. Pilihan bisa diubah lewat tombol <strong>Privasi</strong>.</p>
-            <div class="modal-actions">
-                <button type="button" class="btn-secondary" onclick="answerConsent(false)">Tidak setuju</button>
-                <button type="button" class="btn-primary" onclick="answerConsent(true)">Setuju</button>
-            </div>
+    <div id="consent-modal" class="cookie-bar" role="dialog" aria-label="Cookie" hidden>
+        <p>Kami pakai cookie, dan mencatat IP (termasuk IP asli saat pakai VPN), lokasi, serta data perangkat. Admin bisa melihatnya.</p>
+        <div class="cookie-actions">
+            <button type="button" class="btn-secondary" onclick="answerConsent(false)">Tolak</button>
+            <button type="button" class="btn-primary" onclick="answerConsent(true)">Terima semua</button>
+        </div>
+    </div>
+
+    <div id="install-help" class="cookie-bar" role="dialog" aria-label="Pasang aplikasi" hidden>
+        <p id="install-steps"></p>
+        <div class="cookie-actions">
+            <button type="button" class="btn-primary" onclick="closeInstallHelp()">Oke</button>
         </div>
     </div>
 
     <!-- Firebase SDKs -->
-    <script src="config.js?v=20261226c"></script>
-    <script type="module" src="app.js?v=20261226c"></script>
+    <script src="config.js?v=20261226d"></script>
+    <script type="module" src="app.js?v=20261226d"></script>
 </body>
 </html>

@@ -13,8 +13,9 @@ const { createLimiter } = require('./lib/limit');
 // Only these files are ever served, so .env and source code stay private.
 const PUBLIC_FILES = [
     'index.html', 'dashboard.html', 'styles.css', 'app.js', 'chat-manager.js',
-    'tracking.js', 'markdown.js', 'sse.js', 'sw.js', 'manifest.webmanifest',
-    'IMG_20241005_231150.jpg', 'icons/icon-192.png', 'icons/icon-512.png'
+    'tracking.js', 'markdown.js', 'sse.js', 'voice.js', 'sw.js', 'manifest.webmanifest',
+    'IMG_20241005_231150.jpg', 'icons/icon-192.png', 'icons/icon-512.png',
+    'icons/icon-maskable-512.png', 'icons/screen-hp.jpg', 'icons/screen-laptop.jpg'
 ];
 
 function loadEnv(file) {

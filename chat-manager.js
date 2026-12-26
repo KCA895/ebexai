@@ -149,15 +149,11 @@ function createChatElement(chat) {
             <div class="chat-item-title">${escapeHtml(chat.title)}</div>
         </div>
         <div class="chat-item-actions">
-            <button class="chat-action-btn" onclick="event.stopPropagation(); togglePin('${chat.id}')" title="${chat.pinned ? 'Unpin' : 'Pin'}">
-                <svg width="14" height="14" viewBox="0 0 20 20" fill="none">
-                    <path d="M10 3.33337V10M10 3.33337L6.66667 6.66671M10 3.33337L13.3333 6.66671M6.66667 8.33337L5 10L10 15L15 10L13.3333 8.33337M10 15V16.6667" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
+            <button class="chat-action-btn${chat.pinned ? ' is-pinned' : ''}" onclick="event.stopPropagation(); togglePin('${chat.id}')" title="${chat.pinned ? 'Lepas sematan' : 'Sematkan'}" aria-label="${chat.pinned ? 'Lepas sematan' : 'Sematkan'}">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4h6l-1 6 3 3v2H7v-2l3-3-1-6ZM12 15v5"/></svg>
             </button>
-            <button class="chat-action-btn" onclick="event.stopPropagation(); deleteChat('${chat.id}')" title="Delete">
-                <svg width="14" height="14" viewBox="0 0 20 20" fill="none">
-                    <path d="M2.5 5H4.16667M4.16667 5H17.5M4.16667 5V16.6667C4.16667 17.1087 4.34226 17.5326 4.65482 17.8452C4.96738 18.1577 5.39131 18.3333 5.83333 18.3333H14.1667C14.6087 18.3333 15.0326 18.1577 15.3452 17.8452C15.6577 17.5326 15.8333 17.1087 15.8333 16.6667V5H4.16667Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-                </svg>
+            <button class="chat-action-btn" onclick="event.stopPropagation(); deleteChat('${chat.id}')" title="Hapus chat" aria-label="Hapus chat">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg>
             </button>
         </div>
     `;

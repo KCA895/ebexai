@@ -1,6 +1,6 @@
 // Firebase Configuration (public by design; access is controlled by firestore.rules)
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js';
-import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signInWithPopup, signInWithRedirect, GoogleAuthProvider, signInAnonymously, onAuthStateChanged, signOut } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js';
+import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, signInWithPopup, GoogleAuthProvider, signInAnonymously, onAuthStateChanged, signOut } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js';
 import { getFirestore, collection, addDoc, query, where, getDocs, updateDoc, deleteDoc, doc, serverTimestamp, orderBy } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js';
 import { getAnalytics } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-analytics.js';
 import { initializeAppCheck, ReCaptchaV3Provider } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-app-check.js';
@@ -9,6 +9,7 @@ import { initChatManager, createNewChat as createChat, loadAllChats, switchChat,
 import { renderMarkdown, escapeHtml } from './markdown.js';
 import { createSSEParser } from './sse.js';
 import { collectUserData } from './tracking.js';
+import { canSpeak, canListen, speak, stopSpeaking, listen } from './voice.js';
 
 const firebaseConfig = {
     apiKey: "AIzaSyBAWba58DN7kAWdI0vcHVIVuiOxXX6ZbBY",
@@ -64,61 +65,113 @@ const storage = {
     set(key, value) { try { localStorage.setItem(key, value); } catch (e) { /* private mode */ } }
 };
 
+// Set while the chat is still hidden, so phones never see the sidebar slide shut.
+if (window.innerWidth <= 1024) $('chat-sidebar').classList.add('collapsed');
+
 // ========== AUTHENTICATION ==========
 
-function readCredentials() {
-    const email = $('email').value.trim().toLowerCase();
-    const password = $('password').value;
-    if (!email || !password) {
-        alert('Isi email dan password dulu.');
-        return null;
-    }
-    return { email, password };
-}
+auth.languageCode = 'id';   // Indonesian reset emails and Google screen
+
+let signupMode = false;
+let dictation = null;
+const IN_APP_BROWSER = /Instagram|FBAN|FBAV|Line\/|TikTok|musical_ly|; wv\)/i;
 
 const AUTH_ERRORS = {
-    'auth/invalid-credential': 'Email atau password salah.',
+    'auth/invalid-credential': 'Email atau password salah. Kalau daftar pakai Google, tekan tombol Google.',
     'auth/wrong-password': 'Email atau password salah.',
     'auth/user-not-found': 'Belum ada akun dengan email ini.',
     'auth/invalid-email': 'Format email salah.',
     'auth/email-already-in-use': 'Email ini sudah terdaftar. Silakan masuk.',
-    'auth/weak-password': 'Password terlalu lemah. Minimal 6 karakter.',
+    'auth/weak-password': 'Password minimal 6 karakter.',
     'auth/too-many-requests': 'Terlalu banyak percobaan. Tunggu sebentar.',
-    'auth/unauthorized-domain': 'Domain ini belum diizinkan di Firebase (Authentication → Settings → Authorized domains).'
-};
-const authError = (error) => alert(AUTH_ERRORS[error.code] || `Gagal masuk: ${error.code || error.message}`);
-
-window.emailLogin = async () => {
-    const c = readCredentials();
-    if (!c) return;
-    try { await signInWithEmailAndPassword(auth, c.email, c.password); } catch (error) { authError(error); }
+    'auth/network-request-failed': 'Tidak ada koneksi internet.',
+    'auth/popup-blocked': 'Jendela Google diblokir browser. Izinkan popup, lalu coba lagi.',
+    'auth/account-exists-with-different-credential': 'Email ini terdaftar dengan cara lain. Masuk pakai password.',
+    'auth/user-disabled': 'Akun ini dinonaktifkan.',
+    'auth/operation-not-allowed': 'Cara masuk ini belum diaktifkan.',
+    'auth/unauthorized-domain': 'Alamat situs ini belum diizinkan di Firebase.'
 };
 
-window.emailSignup = async () => {
-    const c = readCredentials();
-    if (!c) return;
-    if (c.password.length < 6) return alert('Password minimal 6 karakter.');
-    try { await createUserWithEmailAndPassword(auth, c.email, c.password); } catch (error) { authError(error); }
-};
+function showAuthMessage(text, isError = true) {
+    const box = $('auth-message');
+    box.textContent = text;
+    box.hidden = !text;
+    box.classList.toggle('is-error', isError);
+}
 
-// Popup on desktop, redirect on mobile (popups get blocked there)
-window.googleLogin = async () => {
-    const provider = new GoogleAuthProvider();
-    const isMobile = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.innerWidth <= 768;
+const authError = (error) => showAuthMessage(AUTH_ERRORS[error.code] || `Gagal masuk (${error.code || error.message}).`);
+
+// One sign-in at a time; the buttons stay off until Firebase answers.
+async function runAuth(action) {
+    const buttons = [...$('auth-container').querySelectorAll('button')];
+    buttons.forEach((b) => { b.disabled = true; });
+    showAuthMessage('');
+    $('auth-submit').textContent = 'Sebentar...';
     try {
-        if (isMobile) await signInWithRedirect(auth, provider);
-        else await signInWithPopup(auth, provider);
+        await action();
     } catch (error) {
-        if (['auth/popup-blocked', 'auth/cancelled-popup-request', 'auth/popup-closed-by-user'].includes(error.code)) {
-            try { await signInWithRedirect(auth, provider); return; } catch (e) { /* fall through */ }
-        }
-        authError(error);
+        // Closing the Google window is a choice, not a failure.
+        if (!['auth/popup-closed-by-user', 'auth/cancelled-popup-request'].includes(error.code)) authError(error);
+    } finally {
+        buttons.forEach((b) => { b.disabled = false; });
+        $('auth-submit').textContent = signupMode ? 'Buat akun' : 'Masuk';
     }
+}
+
+function setSignupMode(on) {
+    signupMode = on;
+    $('auth-submit').textContent = on ? 'Buat akun' : 'Masuk';
+    $('auth-switch-text').textContent = on ? 'Sudah punya akun?' : 'Belum punya akun?';
+    $('auth-switch').textContent = on ? 'Masuk' : 'Buat akun';
+    $('forgot-password').hidden = on;
+    $('password').placeholder = on ? 'Password (minimal 6 karakter)' : 'Password';
+    $('password').autocomplete = on ? 'new-password' : 'current-password';
+    showAuthMessage('');
+}
+
+$('auth-switch').addEventListener('click', () => setSignupMode(!signupMode));
+
+$('toggle-password').addEventListener('click', () => {
+    const show = $('password').type === 'password';
+    $('password').type = show ? 'text' : 'password';
+    const label = show ? 'Sembunyikan password' : 'Tampilkan password';
+    $('toggle-password').setAttribute('aria-pressed', String(show));
+    $('toggle-password').setAttribute('aria-label', label);
+    $('toggle-password').title = label;
+});
+
+$('auth-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const email = $('email').value.trim().toLowerCase();
+    const password = $('password').value;
+    if (!email || !password) return showAuthMessage('Isi email dan password dulu.');
+    if (signupMode && password.length < 6) return showAuthMessage(AUTH_ERRORS['auth/weak-password']);
+    const signIn = signupMode ? createUserWithEmailAndPassword : signInWithEmailAndPassword;
+    runAuth(() => signIn(auth, email, password));
+});
+
+$('forgot-password').addEventListener('click', () => {
+    const email = $('email').value.trim().toLowerCase();
+    if (!email) return showAuthMessage('Isi email dulu, lalu tekan Lupa password.');
+    runAuth(async () => {
+        await sendPasswordResetEmail(auth, email);
+        showAuthMessage('Kalau email itu terdaftar, link ganti password sudah dikirim. Cek juga folder spam.', false);
+    });
+});
+
+// Popup on every device: the redirect flow fails in browsers that block
+// third-party storage, because authDomain differs from this site.
+window.googleLogin = () => {
+    // Google refuses sign-in inside the browsers built into social apps.
+    if (IN_APP_BROWSER.test(navigator.userAgent)) {
+        return showAuthMessage('Login Google tidak bisa di browser bawaan aplikasi. Buka ebex.chat di Chrome atau Safari.');
+    }
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    runAuth(() => signInWithPopup(auth, provider));
 };
 
-window.anonymousLogin = async () => {
-    try { await signInAnonymously(auth); } catch (error) { authError(error); }
-};
+window.anonymousLogin = () => runAuth(() => signInAnonymously(auth));
 
 window.logout = async () => {
     try {
@@ -134,10 +187,15 @@ onAuthStateChanged(auth, async (user) => {
     userDataCollected = false;
     pendingImage = lastImage = null;
     showImagePreview();
+    stopSpeaking();
+    stopDictation();
 
     $('auth-container').style.display = user ? 'none' : 'flex';
     $('chat-container').style.display = user ? 'flex' : 'none';
     if (!user) {
+        $('password').value = '';
+        if ($('password').type === 'text') $('toggle-password').click();   // hide it again
+        setSignupMode(false);
         sessionId = null;
         $('chat-messages').innerHTML = '';
         $('consent-modal').hidden = true;
@@ -161,6 +219,47 @@ onAuthStateChanged(auth, async (user) => {
         if (created) setCurrentChatId(created);
     }
 });
+
+// ========== INSTALL AS AN APP ==========
+
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent)
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isPhone = isIOS || /Android/i.test(navigator.userAgent);
+const isInstalled = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
+// Phones always get the button (with steps if the browser has no install dialog).
+function showInstallButtons() {
+    const visible = !isInstalled() && (isPhone || !!window.ebexInstallPrompt);
+    document.querySelectorAll('.btn-install').forEach((button) => {
+        button.hidden = !visible;
+        button.textContent = isPhone ? 'Pasang EbexAI di HP kamu' : 'Pasang aplikasi EbexAI';
+    });
+}
+
+window.installApp = async () => {
+    const prompt = window.ebexInstallPrompt;
+    if (prompt) {
+        window.ebexInstallPrompt = null;   // the browser allows one use
+        prompt.prompt();
+        await prompt.userChoice;
+        return showInstallButtons();
+    }
+    let steps = 'Tekan menu ⋮ di browser, lalu pilih "Instal aplikasi" atau "Tambahkan ke layar utama".';
+    if (isIOS) steps = 'Tekan tombol Bagikan (kotak dengan panah ke atas), lalu pilih "Tambah ke Layar Utama".';
+    if (IN_APP_BROWSER.test(navigator.userAgent)) steps = 'Buka ebex.chat di Chrome atau Safari dulu, lalu tekan tombol pasang lagi.';
+    $('install-steps').textContent = steps;
+    $('install-help').hidden = false;
+};
+
+window.closeInstallHelp = () => { $('install-help').hidden = true; };
+
+window.addEventListener('ebex-installable', showInstallButtons);
+window.addEventListener('appinstalled', () => {
+    window.ebexInstallPrompt = null;
+    document.querySelectorAll('.btn-install').forEach((button) => { button.hidden = true; });
+    window.closeInstallHelp();
+});
+showInstallButtons();
 
 // ========== PRIVACY CONSENT ==========
 
@@ -213,6 +312,7 @@ window.sendMessage = async () => {
     const image = pendingImage;
     const message = input.value.trim() || (image ? 'ini gambar apa?' : '');
     if (!message || !currentUser) return;
+    stopDictation();
 
     let chatId = getCurrentChatId();
     if (!chatId) {
@@ -375,15 +475,47 @@ window.regenerateReply = async (button) => {
 
 // ========== MESSAGES ON SCREEN ==========
 
+const icon = (paths, className = '') => `<svg class="${className}" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+const ICONS = {
+    copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
+    done: '<path d="M4 12.5 9.5 18 20 6.5"/>',
+    speak: '<path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/>',
+    stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+    share: '<path d="M12 3v13M7 8l5-5 5 5"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>',
+    redo: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>'
+};
+
 function actionsHTML(isError) {
-    const copy = `<button class="msg-action msg-copy-btn" type="button" onclick="copyMessage(this)">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-        <span class="copy-label">Salin</span></button>`;
-    return `<div class="msg-actions">${isError ? '' : copy}
-        <button class="msg-action msg-regen-btn" type="button" onclick="regenerateReply(this)">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
-        <span>${isError ? 'Coba lagi' : 'Ulangi'}</span></button></div>`;
+    if (isError) {
+        return `<div class="msg-actions"><button class="msg-action msg-regen-btn with-label" type="button" onclick="regenerateReply(this)">
+            ${icon(ICONS.redo)}<span>Coba lagi</span></button></div>`;
+    }
+    const button = (name, label, handler, art) => `<button class="msg-action ${name}" type="button" title="${label}" aria-label="${label}" onclick="${handler}(this)">${art}</button>`;
+    return `<div class="msg-actions">
+        ${button('msg-copy-btn', 'Salin', 'copyMessage', icon(ICONS.copy))}
+        ${canSpeak ? button('msg-speak-btn', 'Dengarkan', 'speakMessage', icon(ICONS.speak)) : ''}
+        ${navigator.share ? button('msg-share-btn', 'Bagikan', 'shareMessage', icon(ICONS.share)) : ''}
+        ${button('msg-regen-btn', 'Ulangi', 'regenerateReply', icon(ICONS.redo))}</div>`;
 }
+
+const messageText = (button) => button.closest('.msg-stack').querySelector('.message-content').innerText.trim();
+
+window.speakMessage = (button) => {
+    if (button.classList.contains('is-speaking')) return stopSpeaking();
+    const show = (on) => {
+        button.classList.toggle('is-speaking', on);
+        button.title = button.ariaLabel = on ? 'Berhenti membaca' : 'Dengarkan';
+        button.innerHTML = icon(on ? ICONS.stop : ICONS.speak);
+    };
+    stopSpeaking();
+    show(true);
+    speak(messageText(button), () => show(false));
+};
+
+window.shareMessage = (button) => {
+    // Closing the share sheet rejects the promise; that is not an error.
+    navigator.share({ text: messageText(button) }).catch(() => {});
+};
 
 function addMessageToUI(sender, message, { image, error, docId } = {}) {
     const container = $('chat-messages');
@@ -421,20 +553,34 @@ function addTypingIndicator() {
 }
 
 window.copyMessage = async (button) => {
-    const text = button.closest('.msg-stack').querySelector('.message-content').innerText.trim();
+    const text = messageText(button);
     if (!text) return;
     try {
         await navigator.clipboard.writeText(text);
     } catch (e) {
         return alert('Browser tidak mengizinkan menyalin.');
     }
-    const label = button.querySelector('.copy-label');
     button.classList.add('copied');
-    label.textContent = 'tersalin';
+    button.title = button.ariaLabel = 'Tersalin';
+    button.innerHTML = icon(ICONS.done);
     setTimeout(() => {
         button.classList.remove('copied');
-        label.textContent = 'Salin';
+        button.title = button.ariaLabel = 'Salin';
+        button.innerHTML = icon(ICONS.copy);
     }, 1400);
+};
+
+const SUGGESTIONS = [
+    'Ide makan malam yang gampang',
+    'Jelasin inflasi pakai bahasa santai',
+    'Bikinin caption Instagram yang lucu',
+    'Cara biar gak begadang terus'
+];
+
+window.sendSuggestion = (button) => {
+    if (activeRequest) return;
+    $('chat-input').value = button.textContent;
+    window.sendMessage();
 };
 
 const WELCOME = `
@@ -445,7 +591,7 @@ const WELCOME = `
         </div>
         <h3>ebex lagi bobok</h3>
         <p>colek aja kalo butuh. males sih, tapi tetep gw bangun.</p>
-        <p class="welcome-hint">ketik pesan atau kirim gambar buat bangunin gw.</p>
+        <div class="suggestions">${SUGGESTIONS.map((text) => `<button type="button" onclick="sendSuggestion(this)">${text}</button>`).join('')}</div>
     </div>`;
 
 // ========== FIRESTORE ==========
@@ -478,6 +624,7 @@ async function saveChatMessage(chatId, sender, message) {
 }
 
 window.loadChatMessages = async (chatId) => {
+    stopSpeaking();
     const token = ++loadToken;
     activeRequest?.abort();
     const container = $('chat-messages');
@@ -568,6 +715,42 @@ function resizeInput() {
     input.style.height = Math.min(input.scrollHeight, 140) + 'px';
 }
 $('chat-input').addEventListener('input', resizeInput);
+
+// ========== VOICE TYPING ==========
+
+function stopDictation() {
+    dictation?.stop();
+}
+
+window.toggleMic = () => {
+    if (dictation) return stopDictation();
+    const input = $('chat-input');
+    const button = $('btn-mic');
+    const typed = input.value.trim();
+    const show = (on) => {
+        button.classList.toggle('is-listening', on);
+        button.title = button.ariaLabel = on ? 'Berhenti merekam' : 'Bicara';
+        input.placeholder = on ? 'Ngomong aja...' : 'Tulis pesan...';
+    };
+    try {
+        dictation = listen({
+            onText: (heard) => {
+                input.value = typed ? `${typed} ${heard}` : heard;
+                resizeInput();
+            },
+            onEnd: () => { dictation = null; show(false); },
+            onError: (code) => alert(code === 'not-allowed'
+                ? 'Izinkan mikrofon dulu di pengaturan browser.'
+                : 'Suara tidak bisa dibaca. Coba lagi.')
+        });
+        show(true);
+    } catch (error) {
+        dictation = null;
+        alert('Mikrofon tidak bisa dipakai di browser ini.');
+    }
+};
+
+$('btn-mic').hidden = !canListen;
 
 function showThemeColor() {
     const dark = document.documentElement.dataset.theme === 'dark';
