@@ -1,155 +1,154 @@
-// Proxy server — hides the API key and hardens the /api/chat endpoint.
+// EbexAI server: verifies the user, then streams the AI answer. Keys stay here.
+// It can also serve the website itself, so one server is enough on a VPS.
 const express = require('express');
 const cors = require('cors');
-const fetch = require('node-fetch');
 const fs = require('fs');
 const path = require('path');
+const { Readable } = require('stream');
+const { buildTargets, openStream } = require('./lib/ai');
+const { createVerifier } = require('./lib/auth');
+const { buildConversation, BadRequest } = require('./lib/chat');
+const { createLimiter } = require('./lib/limit');
 
-// --- Load environment variables from .env (no external dependency) ---
-(function loadEnv() {
-    try {
-        const envPath = path.join(__dirname, '.env');
-        if (!fs.existsSync(envPath)) return;
-        const content = fs.readFileSync(envPath, 'utf8');
-        content.split('\n').forEach((line) => {
-            const trimmed = line.trim();
-            if (!trimmed || trimmed.startsWith('#')) return;
-            const eq = trimmed.indexOf('=');
-            if (eq === -1) return;
-            const key = trimmed.slice(0, eq).trim();
-            let value = trimmed.slice(eq + 1).trim();
-            if ((value.startsWith('"') && value.endsWith('"')) ||
-                (value.startsWith("'") && value.endsWith("'"))) {
-                value = value.slice(1, -1);
-            }
-            if (key && process.env[key] === undefined) process.env[key] = value;
-        });
-    } catch (e) {
-        console.error('Failed to load .env:', e.message);
-    }
-})();
-
-const app = express();
-app.set('trust proxy', 1); // so req.ip is correct behind a reverse proxy / hosting
-
-// --- CORS allowlist (tighten in production via ALLOWED_ORIGINS in .env) ---
-const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS ||
-    'http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001')
-    .split(',').map((s) => s.trim()).filter(Boolean);
-
-app.use(cors({
-    origin(origin, cb) {
-        // Allow same-origin / server-to-server / curl (no Origin header)
-        if (!origin || ALLOWED_ORIGINS.includes(origin)) return cb(null, true);
-        return cb(new Error('Origin not allowed by CORS'));
-    }
-}));
-
-app.use(express.json({ limit: '256kb' }));
-
-const GROQ_API_KEY = process.env.GROQ_API_KEY;
-if (!GROQ_API_KEY) {
-    console.warn('⚠️  GROQ_API_KEY is not set. Create a .env file with GROQ_API_KEY=your_key_here');
-}
-
-// --- Simple in-memory rate limiter (per IP, fixed window). No dependency. ---
-const RATE_WINDOW_MS = 60 * 1000;   // 1 minute
-const RATE_MAX = 30;                // 30 requests / minute / IP
-const hits = new Map();             // ip -> { count, resetAt }
-
-function rateLimit(req, res, next) {
-    const now = Date.now();
-    const ip = req.ip || 'unknown';
-    let rec = hits.get(ip);
-    if (!rec || now > rec.resetAt) {
-        rec = { count: 0, resetAt: now + RATE_WINDOW_MS };
-        hits.set(ip, rec);
-    }
-    rec.count += 1;
-    const remaining = Math.max(0, RATE_MAX - rec.count);
-    res.setHeader('X-RateLimit-Limit', RATE_MAX);
-    res.setHeader('X-RateLimit-Remaining', remaining);
-    if (rec.count > RATE_MAX) {
-        res.setHeader('Retry-After', Math.ceil((rec.resetAt - now) / 1000));
-        return res.status(429).json({ error: 'Too many requests. Slow down a bit.' });
-    }
-    next();
-}
-
-// Occasionally evict stale IP records so the Map cannot grow unbounded.
-setInterval(() => {
-    const now = Date.now();
-    for (const [ip, rec] of hits) if (now > rec.resetAt) hits.delete(ip);
-}, 5 * 60 * 1000).unref();
-
-// --- Server-side toxic guard (defense-in-depth; client also filters) ---
-const TOXIC_PATTERNS = [
-    /\banjing\b/i, /\bkontol\b/i, /\bmemek\b/i, /\btolol\b/i,
-    /\bbangsat\b/i, /\bsialan\b/i, /\btonjok\b/i, /\bhajar\b/i
+// Only these files are ever served, so .env and source code stay private.
+const PUBLIC_FILES = [
+    'index.html', 'dashboard.html', 'styles.css', 'app.js', 'chat-manager.js',
+    'tracking.js', 'markdown.js', 'sse.js', 'sw.js', 'manifest.webmanifest',
+    'IMG_20241005_231150.jpg', 'icons/icon-192.png', 'icons/icon-512.png'
 ];
 
-function lastUserContent(messages) {
-    for (let i = messages.length - 1; i >= 0; i--) {
-        if (messages[i] && messages[i].role === 'user' && typeof messages[i].content === 'string') {
-            return messages[i].content;
-        }
+function loadEnv(file) {
+    if (!fs.existsSync(file)) return;
+    for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+        const trimmed = line.trim();
+        const eq = trimmed.indexOf('=');
+        if (!trimmed || trimmed.startsWith('#') || eq === -1) continue;
+        const key = trimmed.slice(0, eq).trim();
+        const value = trimmed.slice(eq + 1).trim().replace(/^(["'])(.*)\1$/, '$2');
+        if (key && process.env[key] === undefined) process.env[key] = value;
     }
-    return '';
 }
 
-// --- Proxy endpoint ---
-app.post('/api/chat', rateLimit, async (req, res) => {
-    try {
-        if (!GROQ_API_KEY) {
-            return res.status(500).json({ error: 'Server is missing GROQ_API_KEY' });
-        }
+function createApp({ env = process.env, verifyToken, fetchImpl, log = console } = {}) {
+    const verify = verifyToken || createVerifier(env.FIREBASE_PROJECT_ID || 'ebex-7fc7b');
+    const perIp = createLimiter({ windowMs: 60000, max: Number(env.RATE_PER_IP) || 30 });
+    const perUser = createLimiter({ windowMs: 60000, max: Number(env.RATE_PER_USER) || 8 });
+    const perDay = createLimiter({ windowMs: 86400000, max: Number(env.DAILY_PER_USER) || 80 });
 
-        const { messages, temperature, max_tokens } = req.body || {};
-        if (!Array.isArray(messages) || messages.length === 0) {
-            return res.status(400).json({ error: 'messages must be a non-empty array' });
-        }
+    const origins = (env.ALLOWED_ORIGINS ||
+        'https://ebex.chat,https://www.ebex.chat,http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001')
+        .split(',').map((s) => s.trim()).filter(Boolean);
 
-        if (TOXIC_PATTERNS.some((p) => p.test(lastUserContent(messages)))) {
-            return res.status(400).json({ error: 'Message blocked by content policy', code: 'toxic' });
-        }
+    const app = express();
+    app.disable('x-powered-by');
+    app.set('trust proxy', 1);
+    app.use((req, res, next) => {
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+        res.setHeader('X-Frame-Options', 'DENY');
+        next();
+    });
 
-        const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${GROQ_API_KEY}`
-            },
-            body: JSON.stringify({
-                model: 'llama-3.1-8b-instant',
-                messages,
-                temperature: temperature || 0.7,
-                max_tokens: max_tokens || 1024,
-                stream: true
-            })
-        });
+    app.get('/api/health', (req, res) => res.json({ ok: true }));
 
-        if (!response.ok) {
-            const errText = await response.text().catch(() => '');
-            console.error('Groq API error:', response.status, errText);
-            return res.status(response.status).json({ error: 'Upstream AI error' });
-        }
+    // A request from the page this server itself serves is always allowed.
+    const corsCheck = cors((req, cb) => {
+        const origin = req.headers.origin;
+        let sameHost = false;
+        try { sameHost = !!origin && new URL(origin).host === req.headers.host; } catch (e) { /* bad origin */ }
+        if (!origin || sameHost || origins.includes(origin)) return cb(null, { origin: true });
+        return cb(new Error('Origin not allowed by CORS'));
+    });
 
-        res.setHeader('Content-Type', 'text/event-stream');
-        res.setHeader('Cache-Control', 'no-cache');
-        res.setHeader('Connection', 'keep-alive');
-        response.body.pipe(res);
-    } catch (error) {
-        console.error('Proxy error:', error);
-        if (!res.headersSent) res.status(500).json({ error: 'Internal server error' });
+    function tooMany(res, retryAfter, code) {
+        if (retryAfter) res.setHeader('Retry-After', retryAfter);
+        return res.status(429).json({ error: 'Too many requests', code, retryAfter });
     }
-});
 
-// CORS rejection handler -> clean 403 instead of a stack trace
-app.use((err, req, res, next) => {
-    if (err && /CORS/.test(err.message)) return res.status(403).json({ error: 'Origin not allowed' });
-    console.error(err);
-    if (!res.headersSent) res.status(500).json({ error: 'Internal server error' });
-});
+    async function requireUser(req, res, next) {
+        const ip = perIp(req.ip || 'unknown');
+        if (!ip.allowed) return tooMany(res, ip.retryAfter, 'slow_down');
+        const match = /^Bearer (.+)$/.exec(req.headers.authorization || '');
+        if (!match) return res.status(401).json({ error: 'Login required', code: 'auth' });
+        try {
+            req.uid = await verify(match[1]);
+        } catch (error) {
+            return res.status(401).json({ error: 'Login expired', code: 'auth' });
+        }
+        const minute = perUser(req.uid);
+        if (!minute.allowed) return tooMany(res, minute.retryAfter, 'slow_down');
+        next();
+    }
 
-const PORT = process.env.PORT || 3001;
-app.listen(PORT, () => console.log(`Proxy server running on http://localhost:${PORT}`));
+    app.options('/api/chat', corsCheck);
+    // Auth runs before the body parser so strangers cannot make us parse large uploads.
+    app.post('/api/chat', corsCheck, requireUser, express.json({ limit: '3mb' }), async (req, res) => {
+        let conversation;
+        try {
+            conversation = buildConversation(req.body);
+        } catch (error) {
+            if (error instanceof BadRequest) return res.status(400).json({ error: error.message, code: error.code });
+            throw error;
+        }
+
+        const targets = buildTargets(env, { vision: conversation.vision });
+        if (!targets.length) return res.status(500).json({ error: 'Server is missing GROQ_API_KEY' });
+
+        const day = perDay(req.uid);
+        if (!day.allowed) return tooMany(res, day.retryAfter, 'daily_limit');
+
+        // Stop paying for tokens when the user presses Stop or closes the page.
+        const abort = new AbortController();
+        res.on('close', () => abort.abort());
+
+        const result = await openStream({
+            targets, messages: conversation.messages, signal: abort.signal, fetchImpl, log
+        });
+        if (abort.signal.aborted) return;
+        if (!result.ok) {
+            if (result.status === 429) return tooMany(res, result.retryAfter, 'quota');
+            return res.status(502).json({ error: 'Upstream AI error', code: 'upstream' });
+        }
+
+        res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache, no-transform');
+        res.setHeader('X-Accel-Buffering', 'no');
+        const body = Readable.fromWeb(result.response.body);
+        body.on('error', (error) => {
+            if (!abort.signal.aborted) log.error(`Stream broke: ${error.message}`);
+            res.end();
+        });
+        body.pipe(res);
+    });
+
+    // Same-origin API address when this server also hosts the website.
+    app.get('/config.js', (req, res) => {
+        res.type('application/javascript').setHeader('Cache-Control', 'no-cache');
+        res.send("window.EBEX_API_BASE = '';\n");
+    });
+
+    for (const file of PUBLIC_FILES) {
+        const routes = file === 'index.html' ? ['/', '/index.html'] : [`/${file}`];
+        app.get(routes, (req, res) => res.sendFile(path.join(__dirname, file)));
+    }
+
+    app.use((err, req, res, next) => {
+        if (/CORS/.test(err.message)) return res.status(403).json({ error: 'Origin not allowed' });
+        if (err.type === 'entity.too.large') return res.status(413).json({ error: 'Too large', code: 'bad_image' });
+        if (err.status && err.status < 500) return res.status(err.status).json({ error: 'Bad request' });
+        log.error(err);
+        if (res.headersSent) return res.end();
+        res.status(500).json({ error: 'Internal server error' });
+    });
+
+    return app;
+}
+
+module.exports = { createApp, loadEnv, PUBLIC_FILES };
+
+if (require.main === module) {
+    loadEnv(path.join(__dirname, '.env'));
+    if (!process.env.GROQ_API_KEY) console.warn('GROQ_API_KEY is not set. Add it to .env');
+    const port = process.env.PORT || 3001;
+    createApp().listen(port, () => console.log(`EbexAI running on http://localhost:${port}`));
+}

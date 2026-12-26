@@ -10,6 +10,9 @@ let currentUserId = null;
 export function initChatManager(firestore, userId) {
     db = firestore;
     currentUserId = userId;
+    // Forget the previous account's chats when someone else signs in
+    currentChatId = null;
+    allChats = [];
 }
 
 // Create new chat
@@ -19,7 +22,7 @@ export async function createNewChat() {
     try {
         const newChat = {
             userId: currentUserId,
-            title: 'New Chat',
+            title: 'Chat baru',
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
             pinned: false,
@@ -39,7 +42,7 @@ export async function createNewChat() {
         }
 
         // Update chat title
-        document.getElementById('chat-title').textContent = 'New Chat';
+        document.getElementById('chat-title').textContent = 'Chat baru';
 
         return chatRef.id;
     } catch (error) {
@@ -141,14 +144,9 @@ function createChatElement(chat) {
     div.setAttribute('data-chat-id', chat.id);
     div.onclick = () => switchChat(chat.id);
 
-    const icon = chat.pinned ? '📌' : '💬';
-    const preview = chat.lastMessage ? chat.lastMessage.substring(0, 50) + '...' : 'No messages yet';
-
     div.innerHTML = `
-        <div class="chat-item-icon">${icon}</div>
         <div class="chat-item-content">
             <div class="chat-item-title">${escapeHtml(chat.title)}</div>
-            <div class="chat-item-preview">${escapeHtml(preview)}</div>
         </div>
         <div class="chat-item-actions">
             <button class="chat-action-btn" onclick="event.stopPropagation(); togglePin('${chat.id}')" title="${chat.pinned ? 'Unpin' : 'Pin'}">
@@ -219,7 +217,7 @@ window.togglePin = async function(chatId) {
 // Delete chat
 window.deleteChat = async function(chatId) {
     if (!db) return;
-    if (!confirm('Are you sure you want to delete this chat?')) return;
+    if (!confirm('Hapus chat ini?')) return;
 
     try {
         // Delete all messages in this chat (subcollection)
@@ -247,25 +245,25 @@ window.deleteChat = async function(chatId) {
         }
     } catch (error) {
         // Silent error handling
-        alert('Failed to delete chat: ' + error.message);
+        alert('Gagal menghapus chat: ' + error.message);
     }
 };
 
 // Rename current chat
 export async function renameCurrentChat() {
     if (!currentChatId || !db) {
-        alert('Please select a chat first');
+        alert('Pilih chat dulu.');
         return;
     }
 
     const chat = allChats.find(c => c.id === currentChatId);
 
     if (!chat) {
-        alert('Chat not found. Please refresh the page.');
+        alert('Chat tidak ditemukan. Muat ulang halaman.');
         return;
     }
 
-    const newTitle = prompt('Enter new chat name:', chat.title);
+    const newTitle = prompt('Nama baru:', chat.title);
     if (!newTitle || newTitle === chat.title) {
         return;
     }
@@ -280,7 +278,7 @@ export async function renameCurrentChat() {
         await loadAllChats();
     } catch (error) {
         // Silent error handling
-        alert('Failed to rename chat: ' + error.message);
+        alert('Gagal mengganti nama: ' + error.message);
     }
 }
 
@@ -312,7 +310,7 @@ window.searchChats = async function(searchTerm) {
     }
 
     // Show loading state
-    document.getElementById('chats-today').innerHTML = '<div style="padding: 12px; color: #9ca3af; font-size: 14px;">Searching...</div>';
+    document.getElementById('chats-today').innerHTML = '<div class="list-note">Mencari...</div>';
     document.getElementById('group-today').style.display = 'block';
 
     try {
@@ -357,7 +355,7 @@ window.searchChats = async function(searchTerm) {
 
         // Render filtered results
         if (filteredChats.length === 0) {
-            document.getElementById('chats-today').innerHTML = '<div style="padding: 12px; color: #9ca3af; font-size: 14px;">No chats found</div>';
+            document.getElementById('chats-today').innerHTML = '<div class="list-note">Gak ketemu</div>';
             document.getElementById('group-today').style.display = 'block';
             return;
         }
@@ -399,7 +397,7 @@ window.searchChats = async function(searchTerm) {
         });
     } catch (error) {
         // Silent error handling
-        document.getElementById('chats-today').innerHTML = '<div style="padding: 12px; color: #ef4444; font-size: 14px;">Error searching chats</div>';
+        document.getElementById('chats-today').innerHTML = '<div class="list-note">Gagal mencari</div>';
     }
 };
 

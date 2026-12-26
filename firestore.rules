@@ -55,8 +55,10 @@ service cloud.firestore {
                        (get(/databases/$(database)/documents/chats/$(chatId)).data.userId == request.auth.uid ||
                         isAdmin());
 
+        // Only the chat owner may add messages to a chat
         allow create: if isAuthenticated() &&
-                         request.resource.data.userId == request.auth.uid;
+                         request.resource.data.userId == request.auth.uid &&
+                         get(/databases/$(database)/documents/chats/$(chatId)).data.userId == request.auth.uid;
 
         allow update, delete: if isAuthenticated() &&
                                  (resource.data.userId == request.auth.uid || isAdmin());

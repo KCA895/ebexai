@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert';
+import { renderMarkdown } from '../markdown.js';
+import { createSSEParser } from '../sse.js';
+
+const event = (text) => `data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`;
+
+test('no words are lost when the network splits an event anywhere', () => {
+    const stream = event('halo ') + event('dunia') + 'data: [DONE]\n\n';
+    for (let cut = 1; cut < stream.length; cut++) {
+        let out = '';
+        const feed = createSSEParser((t) => { out += t; });
+        feed(stream.slice(0, cut));
+        feed(stream.slice(cut));
+        assert.strictEqual(out, 'halo dunia', `cut at ${cut}`);
+    }
+});
+
+test('numbered and bullet lists render, even right after a sentence', () => {
+    assert.strictEqual(renderMarkdown('nih:\n1. satu\n2. dua'), '<p>nih:</p><ol start="1"><li>satu</li><li>dua</li></ol>');
+    assert.strictEqual(renderMarkdown('- a\n* b'), '<ul><li>a</li><li>b</li></ul>');
+});
+
+test('code blocks and tables render', () => {
+    assert.strictEqual(renderMarkdown('```js\nconst a = "<b>";\n```'), '<pre><code>const a = &quot;&lt;b&gt;&quot;;</code></pre>');
+    assert.match(renderMarkdown('| a | b |\n|---|---|\n| 1 | 2 |'), /<th>a<\/th><th>b<\/th>.*<td>1<\/td><td>2<\/td>/);
+});
+
+test('model output cannot inject HTML or script links', () => {
+    const html = renderMarkdown('<img src=x onerror=alert(1)> [x](javascript:alert(1)) [y](https://a.b/"onmouseover="z)');
+    assert.ok(!/<img|href="javascript|"onmouseover/.test(html), html);
+});
+
+test('a multiplication sign is not turned into italics', () => {
+    assert.strictEqual(renderMarkdown('2 * 3 * 4'), '<p>2 * 3 * 4</p>');
+});
