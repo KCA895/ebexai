@@ -23,7 +23,7 @@ const firebaseConfig = {
 // All AI requests go through the server, so the AI key never reaches the browser.
 // config.js says where that server is ('' means the same address as this page).
 const isLocal = ['localhost', '127.0.0.1', ''].includes(location.hostname);
-let apiBase = window.EBEX_API_BASE ?? 'https://ebexai.onrender.com';
+let apiBase = window.EBEX_API_BASE ?? 'https://api.ebex.chat';
 if (apiBase && isLocal && location.port !== '3001') apiBase = 'http://localhost:3001';
 const CHAT_URL = `${apiBase}/api/chat`;
 
