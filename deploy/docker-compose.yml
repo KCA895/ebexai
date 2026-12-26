@@ -1,0 +1,30 @@
+# EbexAI API on a shared server: its own network, no published ports, small limits.
+name: ebexai
+
+x-common: &common
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  logging:
+    driver: json-file
+    options: { max-size: 5m, max-file: "3" }
+
+services:
+  api:
+    <<: *common
+    build: ./app
+    image: ebexai-api:latest
+    env_file: .env
+    read_only: true
+    mem_limit: 200m
+    cpus: 0.75
+
+  tunnel:
+    <<: *common
+    image: cloudflare/cloudflared:2026.11.2
+    command: tunnel --no-autoupdate --config /etc/cloudflared/config.yml run
+    volumes:
+      - ./tunnel:/etc/cloudflared:ro
+    depends_on: [api]
+    mem_limit: 128m
+    cpus: 0.5
