@@ -11,8 +11,10 @@ const sse = 'data: {"choices":[{"delta":{"content":"halo"}}]}\n\ndata: [DONE]\n\
 
 async function withServer(options, run) {
     const app = createApp({ env, log: silent, verifyToken: async (t) => {
-        if (t !== 'good') throw new Error('bad');
-        return 'user-1';
+        if (t === 'good') return { uid: 'user-1', guest: false };
+        // "guest-7" stands for the seventh throwaway guest account
+        if (t.startsWith('guest-')) return { uid: t, guest: true };
+        throw new Error('bad');
     }, ...options });
     const server = app.listen(0);
     try {
@@ -69,6 +71,28 @@ test('limits how often one user can ask', async () => {
     });
 });
 
+test('new guest accounts from one address share one daily allowance', async () => {
+    const limits = { ...env, GUEST_DAILY_PER_IP: '2' };
+    await withServer({ env: limits, fetchImpl: async () => new Response(sse) }, async (base) => {
+        for (const token of ['guest-1', 'guest-2']) assert.strictEqual((await ask(base, hello, token)).status, 200);
+        const third = await ask(base, hello, 'guest-3');
+        assert.strictEqual(third.status, 429);
+        assert.strictEqual((await third.json()).code, 'guest_limit');
+        assert.strictEqual((await ask(base, hello)).status, 200, 'signed-in users are not affected');
+    });
+});
+
+test('all guests together cannot use up the quota', async () => {
+    const limits = { ...env, GUEST_DAILY_TOTAL: '2' };
+    await withServer({ env: limits, fetchImpl: async () => new Response(sse) }, async (base) => {
+        const from = (ip, token) => ask(base, hello, token, { 'X-Forwarded-For': ip });
+        assert.strictEqual((await from('10.0.0.1', 'guest-1')).status, 200);
+        assert.strictEqual((await from('10.0.0.2', 'guest-2')).status, 200);
+        assert.strictEqual((await from('10.0.0.3', 'guest-3')).status, 429);
+        assert.strictEqual((await ask(base, hello)).status, 200);
+    });
+});
+
 test('never serves secrets or source files', async () => {
     await withServer({}, async (base) => {
         for (const file of ['.env', 'server.js', 'lib/auth.js', 'package.json', '.git/config', '%2e%2e/.env']) {
@@ -112,12 +136,14 @@ test('images must be data URLs of an allowed type', () => {
 
 test('token verifier accepts its own project only', async () => {
     const { privateKey, publicKey } = await generateKeyPair('RS256');
-    const sign = (project, expires = '1h') => new SignJWT({})
+    const sign = (project, expires = '1h', claims = {}) => new SignJWT(claims)
         .setProtectedHeader({ alg: 'RS256' })
         .setIssuer(`https://securetoken.google.com/${project}`)
         .setAudience(project).setSubject('abc').setExpirationTime(expires).sign(privateKey);
     const verify = createVerifier('mine', async () => publicKey);
-    assert.strictEqual(await verify(await sign('mine')), 'abc');
+    assert.deepStrictEqual(await verify(await sign('mine')), { uid: 'abc', guest: false });
+    const anonymous = await sign('mine', '1h', { firebase: { sign_in_provider: 'anonymous' } });
+    assert.deepStrictEqual(await verify(anonymous), { uid: 'abc', guest: true });
     await assert.rejects(async () => verify(await sign('other')));
     await assert.rejects(async () => verify(await sign('mine', Math.floor(Date.now() / 1000) - 10)));
 });

@@ -2,6 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert';
 import { renderMarkdown } from '../markdown.js';
 import { createSSEParser } from '../sse.js';
+import { isInsult } from '../toxic.js';
+
+test('only a message that is nothing but abuse gets scolded', () => {
+    for (const text of ['anjing', 'Anjing lu!', 'lu tolol banget', 'dasar bangsat', 'gw tonjok lu', 'ebex tolol']) {
+        assert.strictEqual(isInsult(text), true, text);
+    }
+    for (const text of ['anjing saya sakit, gimana ya', 'harga hajar aswad', 'kenapa anjing menggonggong?',
+        'sialan, errornya muncul lagi', 'lu tau gak', 'halo', '']) {
+        assert.strictEqual(isInsult(text), false, text);
+    }
+});
 
 const event = (text) => `data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`;
 

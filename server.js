@@ -13,7 +13,7 @@ const { createLimiter } = require('./lib/limit');
 // Only these files are ever served, so .env and source code stay private.
 const PUBLIC_FILES = [
     'index.html', 'dashboard.html', 'styles.css', 'app.js', 'chat-manager.js',
-    'tracking.js', 'markdown.js', 'sse.js', 'voice.js', 'sw.js', 'manifest.webmanifest',
+    'tracking.js', 'markdown.js', 'sse.js', 'voice.js', 'toxic.js', 'sw.js', 'manifest.webmanifest',
     'IMG_20241005_231150.jpg', 'icons/icon-192.png', 'icons/icon-512.png',
     'icons/icon-maskable-512.png', 'icons/screen-hp.jpg', 'icons/screen-laptop.jpg'
 ];
@@ -35,6 +35,8 @@ function createApp({ env = process.env, verifyToken, fetchImpl, log = console } 
     const perIp = createLimiter({ windowMs: 60000, max: Number(env.RATE_PER_IP) || 30 });
     const perUser = createLimiter({ windowMs: 60000, max: Number(env.RATE_PER_USER) || 8 });
     const perDay = createLimiter({ windowMs: 86400000, max: Number(env.DAILY_PER_USER) || 80 });
+    const guestPerIp = createLimiter({ windowMs: 86400000, max: Number(env.GUEST_DAILY_PER_IP) || 15 });
+    const guestTotal = createLimiter({ windowMs: 86400000, max: Number(env.GUEST_DAILY_TOTAL) || 50 });
 
     const origins = (env.ALLOWED_ORIGINS ||
         'https://ebex.chat,https://www.ebex.chat,http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001')
@@ -72,7 +74,7 @@ function createApp({ env = process.env, verifyToken, fetchImpl, log = console } 
         const match = /^Bearer (.+)$/.exec(req.headers.authorization || '');
         if (!match) return res.status(401).json({ error: 'Login required', code: 'auth' });
         try {
-            req.uid = await verify(match[1]);
+            ({ uid: req.uid, guest: req.guest } = await verify(match[1]));
         } catch (error) {
             return res.status(401).json({ error: 'Login expired', code: 'auth' });
         }
@@ -97,6 +99,12 @@ function createApp({ env = process.env, verifyToken, fetchImpl, log = console } 
 
         const day = perDay(req.uid);
         if (!day.allowed) return tooMany(res, day.retryAfter, 'daily_limit');
+        if (req.guest) {
+            // The shared total is only counted once this address is within its own limit
+            let allowance = guestPerIp(req.ip || 'unknown');
+            if (allowance.allowed) allowance = guestTotal('all');
+            if (!allowance.allowed) return tooMany(res, allowance.retryAfter, 'guest_limit');
+        }
 
         // Stop paying for tokens when the user presses Stop or closes the page.
         const abort = new AbortController();

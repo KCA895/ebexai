@@ -10,6 +10,7 @@ import { renderMarkdown, escapeHtml } from './markdown.js';
 import { createSSEParser } from './sse.js';
 import { collectUserData } from './tracking.js';
 import { canSpeak, canListen, speak, stopSpeaking, listen } from './voice.js';
+import { isInsult } from './toxic.js';
 
 const firebaseConfig = {
     apiKey: "AIzaSyBAWba58DN7kAWdI0vcHVIVuiOxXX6ZbBY",
@@ -302,12 +303,6 @@ window.answerConsent = (agreed) => {
 
 // ========== SENDING MESSAGES ==========
 
-const TOXIC_PATTERNS = [
-    /\btonjok\b/i, /\bhajar\b/i, /\bpukul\b/i, /\btampol\b/i,
-    /\bgebuk\b/i, /\bjidat\b/i, /\bmuka\s+lu\b/i, /\bmuka\s+loe\b/i,
-    /\banjing\b/i, /\bkontol\b/i, /\bmemek\b/i, /\btolol\b/i,
-    /\bbangsat\b/i, /\bsetan\b/i, /\bsialan\b/i
-];
 
 const ROASTS = [
     'woi males banget gw diancem. lu kira gw takut? gw AI bro, lu mau tonjok layar?',
@@ -367,7 +362,7 @@ window.sendMessage = async () => {
     // Saved in the background so the AI request is not delayed.
     const saved = saveChatMessage(chatId, 'user', image ? `[gambar] ${message}` : message);
 
-    if (TOXIC_PATTERNS.some((pattern) => pattern.test(message))) {
+    if (!image && isInsult(message)) {
         const roast = ROASTS[Math.floor(Math.random() * ROASTS.length)];
         const node = addMessageToUI('bot', roast);
         await saved;
@@ -406,10 +401,10 @@ function collectHistory() {
 function errorText(status, info) {
     if (info?.code === 'quota') return 'aduh, jatah AI gratis lagi abis. coba lagi ntar deh.';
     if (info?.code === 'daily_limit') return 'jatah lu hari ini udah abis. besok lagi ya, gw mau tidur.';
+    if (info?.code === 'guest_limit') return 'jatah tamu hari ini udah abis. masuk pakai Google atau email biar bisa lanjut.';
     if (status === 429) return `pelan-pelan napa. tunggu ${info?.retryAfter || 60} detik.`;
     if (status === 401) return 'sesi lu abis. logout terus masuk lagi deh.';
     if (info?.code === 'bad_image') return 'gambarnya kegedean atau gak kebaca. ganti yang lain deh.';
-    if (info?.code === 'toxic') return 'males ah, bahasanya kasar.';
     return 'males banget, error nih. coba lagi deh.';
 }
 
