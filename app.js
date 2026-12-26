@@ -5,7 +5,7 @@ import { getFirestore, collection, addDoc, query, where, getDocs, updateDoc, del
 import { getAnalytics } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-analytics.js';
 import { initializeAppCheck, ReCaptchaV3Provider } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-app-check.js';
 
-import { initChatManager, createNewChat as createChat, loadAllChats, switchChat, getCurrentChatId, setCurrentChatId, updateChatLastMessage, renameCurrentChat } from './chat-manager.js?v=20261226';
+import { initChatManager, createNewChat as createChat, loadAllChats, switchChat, getCurrentChatId, setCurrentChatId, updateChatLastMessage, renameCurrentChat, resetChatList } from './chat-manager.js?v=20261226b';
 import { renderMarkdown, escapeHtml } from './markdown.js';
 import { createSSEParser } from './sse.js';
 import { collectUserData } from './tracking.js';
@@ -58,6 +58,8 @@ let activeRequest = null;   // AbortController of the reply being written
 let pendingImage = null;    // image waiting to be sent
 let lastImage = null;       // kept so "Ulangi" can resend it
 let loadToken = 0;
+let chatLoading = Promise.resolve();
+let preparing = false;     // a message is being taken from the input box
 
 const $ = (id) => document.getElementById(id);
 const storage = {
@@ -174,6 +176,8 @@ window.googleLogin = () => {
 window.anonymousLogin = () => runAuth(() => signInAnonymously(auth));
 
 window.logout = async () => {
+    if (currentUser?.isAnonymous
+        && !confirm('Kamu masuk sebagai tamu. Kalau keluar, chat ini tidak bisa dibuka lagi. Tetap keluar?')) return;
     try {
         activeRequest?.abort();
         await signOut(auth);
@@ -197,7 +201,13 @@ onAuthStateChanged(auth, async (user) => {
         if ($('password').type === 'text') $('toggle-password').click();   // hide it again
         setSignupMode(false);
         sessionId = null;
+        // Nothing from this account may stay behind for the next one.
         $('chat-messages').innerHTML = '';
+        $('chat-input').value = '';
+        resizeInput();
+        $('chat-search').value = '';
+        $('chat-title').textContent = 'Chat baru';
+        resetChatList();
         $('consent-modal').hidden = true;
         return;
     }
@@ -210,6 +220,10 @@ onAuthStateChanged(auth, async (user) => {
     else applyConsent();
 
     initChatManager(db, user.uid);
+    chatLoading = openLastChat();
+});
+
+async function openLastChat() {
     await loadAllChats();
     const chatId = getCurrentChatId();
     if (chatId) {
@@ -218,7 +232,7 @@ onAuthStateChanged(auth, async (user) => {
         const created = await createChat();
         if (created) setCurrentChatId(created);
     }
-});
+}
 
 // ========== INSTALL AS AN APP ==========
 
@@ -304,20 +318,32 @@ const ROASTS = [
     'tonjok gw? lu sadar gw gak punya badan kan? males banget dah gw layan yang kayak gini.'
 ];
 
-window.sendMessage = async () => {
-    // While a reply is being written, the send button works as a stop button.
-    if (activeRequest) return activeRequest.abort();
+// Resolves once the opened chat is on screen, including a load started meanwhile.
+async function chatReady() {
+    let pending;
+    do {
+        pending = chatLoading;
+        await pending;
+    } while (pending !== chatLoading);
+}
 
+// Moves what was typed out of the input box, together with the chat it belongs to.
+async function takeDraft() {
+    // Sending before the history is shown would mix up the order of the messages.
+    await chatReady();
     const input = $('chat-input');
     const image = pendingImage;
     const message = input.value.trim() || (image ? 'ini gambar apa?' : '');
-    if (!message || !currentUser) return;
+    if (!message || !currentUser) return null;
     stopDictation();
 
     let chatId = getCurrentChatId();
     if (!chatId) {
         chatId = await createChat();
-        if (!chatId) return alert('Gagal membuat chat. Cek koneksi internet.');
+        if (!chatId) {
+            alert('Gagal membuat chat. Cek koneksi internet.');
+            return null;
+        }
     }
 
     input.value = '';
@@ -325,6 +351,17 @@ window.sendMessage = async () => {
     pendingImage = null;
     showImagePreview();
     lastImage = image ? { chatId, data: image } : null;
+    return { chatId, message, image };
+}
+
+window.sendMessage = async () => {
+    // While a reply is being written, the send button works as a stop button.
+    if (activeRequest) return activeRequest.abort();
+    if (preparing) return;   // a second Enter must not send the same text twice
+    preparing = true;
+    const draft = await takeDraft().finally(() => { preparing = false; });
+    if (!draft) return;
+    const { chatId, message, image } = draft;
 
     addMessageToUI('user', message, { image });
     // Saved in the background so the AI request is not delayed.
@@ -339,7 +376,7 @@ window.sendMessage = async () => {
     }
 
     await streamReply(chatId, image, saved);
-    if (!('ontouchstart' in window)) input.focus();
+    if (!('ontouchstart' in window)) $('chat-input').focus();
 };
 
 window.handleKeyPress = (event) => {
@@ -458,7 +495,13 @@ async function streamReply(chatId, image, previousSave) {
 window.regenerateReply = async (button) => {
     if (activeRequest) return;
     const chatId = getCurrentChatId();
-    const node = button.closest('.bot-message');
+    let node = button.closest('.bot-message');
+    // After a failed "Ulangi" the old answer is still above the notice: redo that one.
+    if (node.dataset.error && node.previousElementSibling?.classList.contains('bot-message')) {
+        const notice = node;
+        node = notice.previousElementSibling;
+        notice.remove();
+    }
     const oldId = node.dataset.docId;
     const question = node.previousElementSibling;
     const image = question?.dataset.image && lastImage?.chatId === chatId ? lastImage.data : null;
@@ -623,7 +666,9 @@ async function saveChatMessage(chatId, sender, message) {
     }
 }
 
-window.loadChatMessages = async (chatId) => {
+window.loadChatMessages = (chatId) => (chatLoading = showChat(chatId));
+
+async function showChat(chatId) {
     stopSpeaking();
     const token = ++loadToken;
     activeRequest?.abort();
@@ -644,9 +689,15 @@ window.loadChatMessages = async (chatId) => {
         console.warn('Could not load messages', error);
         if (token === loadToken) addMessageToUI('bot', 'gagal buka chat ini. cek internet terus coba lagi.', { error: true });
     }
-};
+}
 
 window.createNewChat = async () => {
+    await chatReady();
+    // An empty chat is already new; do not pile up more of them.
+    if (getCurrentChatId() && $('chat-messages').querySelector('.welcome-message')) {
+        if (window.innerWidth <= 1024) $('chat-sidebar').classList.add('collapsed');
+        return;
+    }
     const chatId = await createChat();
     if (chatId) await switchChat(chatId);
 };

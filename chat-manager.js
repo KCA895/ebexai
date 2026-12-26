@@ -15,6 +15,12 @@ export function initChatManager(firestore, userId) {
     allChats = [];
 }
 
+// Empties the sidebar after signing out
+export function resetChatList() {
+    initChatManager(db, null);
+    renderChatList();
+}
+
 // Create new chat
 export async function createNewChat() {
     if (!db || !currentUserId) return null;
@@ -90,7 +96,7 @@ export async function loadAllChats() {
 }
 
 // Render chat list in sidebar
-function renderChatList() {
+function renderChatList(chats = allChats) {
     // Clear all lists
     document.getElementById('chats-pinned').innerHTML = '';
     document.getElementById('chats-today').innerHTML = '';
@@ -107,7 +113,7 @@ function renderChatList() {
 
     let hasPinned = false;
 
-    allChats.forEach(chat => {
+    chats.forEach(chat => {
         const chatDate = chat.updatedAt?.toDate() || new Date();
         let group = 'chats-older';
 
@@ -199,10 +205,8 @@ window.togglePin = async function(chatId) {
         const chat = allChats.find(c => c.id === chatId);
         if (!chat) return;
 
-        await updateDoc(doc(db, 'chats', chatId), {
-            pinned: !chat.pinned,
-            updatedAt: serverTimestamp()
-        });
+        // Pinning is not activity, so the chat keeps its date
+        await updateDoc(doc(db, 'chats', chatId), { pinned: !chat.pinned });
 
         await loadAllChats();
     } catch (error) {
@@ -259,7 +263,7 @@ export async function renameCurrentChat() {
         return;
     }
 
-    const newTitle = prompt('Nama baru:', chat.title);
+    const newTitle = prompt('Nama baru:', chat.title)?.trim().slice(0, 80);
     if (!newTitle || newTitle === chat.title) {
         return;
     }
@@ -295,106 +299,45 @@ export async function updateChatLastMessage(chatId, message) {
     }
 }
 
-// Search chats (search in title, lastMessage, and messages content)
+// Search chats by title, last message, then every message
+let searchToken = 0;
+
+function showListNote(text) {
+    renderChatList([]);
+    document.getElementById('chats-today').innerHTML = `<div class="list-note">${text}</div>`;
+    document.getElementById('group-today').style.display = 'block';
+}
+
 window.searchChats = async function(searchTerm) {
     const term = searchTerm.toLowerCase().trim();
+    // Only the newest keystroke may change the list
+    const token = ++searchToken;
 
-    if (term === '') {
-        // Restore all chats
-        renderChatList();
-        return;
-    }
+    if (term === '') return renderChatList();
 
-    // Show loading state
-    document.getElementById('chats-today').innerHTML = '<div class="list-note">Mencari...</div>';
-    document.getElementById('group-today').style.display = 'block';
+    let found = allChats.filter(chat =>
+        chat.title?.toLowerCase().includes(term) || chat.lastMessage?.toLowerCase().includes(term));
 
-    try {
-        // Filter chats by title and lastMessage first (fast)
-        let filteredChats = allChats.filter(chat => {
-            const titleMatch = chat.title?.toLowerCase().includes(term);
-            const previewMatch = chat.lastMessage?.toLowerCase().includes(term);
-            return titleMatch || previewMatch;
-        });
+    // Reading every message is slow and costs quota, so wait for typing to pause
+    if (found.length === 0 && db && currentUserId) {
+        showListNote('Mencari...');
+        await new Promise(resolve => setTimeout(resolve, 350));
+        if (token !== searchToken) return;
 
-        // If no results from basic search, search in message content (slower but thorough)
-        if (filteredChats.length === 0 && db && currentUserId) {
-            const chatsWithMatches = [];
-
+        try {
             for (const chat of allChats) {
-                // Search in messages of this chat
-                const messagesRef = collection(db, 'chats', chat.id, 'messages');
-                const messagesSnapshot = await getDocs(messagesRef);
-
-                let hasMatch = false;
-                messagesSnapshot.forEach(msgDoc => {
-                    const msgData = msgDoc.data();
-                    if (msgData.message?.toLowerCase().includes(term)) {
-                        hasMatch = true;
-                    }
-                });
-
-                if (hasMatch) {
-                    chatsWithMatches.push(chat);
-                }
+                const messages = await getDocs(collection(db, 'chats', chat.id, 'messages'));
+                if (token !== searchToken) return;
+                if (messages.docs.some(m => m.data().message?.toLowerCase().includes(term))) found.push(chat);
             }
-
-            filteredChats = chatsWithMatches;
-        }
-
-        // Clear all lists
-        document.getElementById('chats-pinned').innerHTML = '';
-        document.getElementById('chats-today').innerHTML = '';
-        document.getElementById('chats-yesterday').innerHTML = '';
-        document.getElementById('chats-week').innerHTML = '';
-        document.getElementById('chats-older').innerHTML = '';
-
-        // Render filtered results
-        if (filteredChats.length === 0) {
-            document.getElementById('chats-today').innerHTML = '<div class="list-note">Gak ketemu</div>';
-            document.getElementById('group-today').style.display = 'block';
+        } catch (error) {
+            if (token === searchToken) showListNote('Gagal mencari');
             return;
         }
-
-        const now = new Date();
-        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-        const yesterday = new Date(today);
-        yesterday.setDate(yesterday.getDate() - 1);
-        const weekAgo = new Date(today);
-        weekAgo.setDate(weekAgo.getDate() - 7);
-
-        let hasPinned = false;
-
-        filteredChats.forEach(chat => {
-            const chatDate = chat.updatedAt?.toDate() || new Date();
-            let group = 'chats-older';
-
-            if (chat.pinned) {
-                group = 'chats-pinned';
-                hasPinned = true;
-            } else if (chatDate >= today) {
-                group = 'chats-today';
-            } else if (chatDate >= yesterday) {
-                group = 'chats-yesterday';
-            } else if (chatDate >= weekAgo) {
-                group = 'chats-week';
-            }
-
-            const chatElement = createChatElement(chat);
-            document.getElementById(group).appendChild(chatElement);
-        });
-
-        // Show/hide groups
-        document.getElementById('group-pinned').style.display = hasPinned ? 'block' : 'none';
-        ['today', 'yesterday', 'week', 'older'].forEach(period => {
-            const list = document.getElementById(`chats-${period}`);
-            const group = document.getElementById(`group-${period}`);
-            group.style.display = list.children.length > 0 ? 'block' : 'none';
-        });
-    } catch (error) {
-        // Silent error handling
-        document.getElementById('chats-today').innerHTML = '<div class="list-note">Gagal mencari</div>';
     }
+
+    if (found.length === 0) return showListNote('Gak ketemu');
+    renderChatList(found);
 };
 
 // Toggle sidebar

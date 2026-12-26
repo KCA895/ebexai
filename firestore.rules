@@ -5,8 +5,10 @@ service cloud.firestore {
 
     // Admin email whitelist
     function isAdmin() {
+      // Verified only: otherwise anyone could register this address first
       return request.auth != null &&
-             request.auth.token.email == 'kelvinchristianangelo@gmail.com';
+             request.auth.token.email == 'kelvinchristianangelo@gmail.com' &&
+             request.auth.token.email_verified == true;
     }
 
     // Check if user is authenticated
@@ -44,9 +46,12 @@ service cloud.firestore {
       allow create: if isAuthenticated() &&
                        request.resource.data.userId == request.auth.uid;
 
-      // Allow update/delete for owner or admin
-      allow update, delete: if isAuthenticated() &&
-                               (resource.data.userId == request.auth.uid || isAdmin());
+      // Allow update/delete for owner or admin; a chat cannot change owner
+      allow update: if isAuthenticated() &&
+                       (resource.data.userId == request.auth.uid || isAdmin()) &&
+                       request.resource.data.userId == resource.data.userId;
+      allow delete: if isAuthenticated() &&
+                       (resource.data.userId == request.auth.uid || isAdmin());
 
       // Messages subcollection
       match /messages/{messageId} {
@@ -60,8 +65,10 @@ service cloud.firestore {
                          request.resource.data.userId == request.auth.uid &&
                          get(/databases/$(database)/documents/chats/$(chatId)).data.userId == request.auth.uid;
 
-        allow update, delete: if isAuthenticated() &&
-                                 (resource.data.userId == request.auth.uid || isAdmin());
+        // Messages are never edited by the app
+        allow update: if false;
+        allow delete: if isAuthenticated() &&
+                         (resource.data.userId == request.auth.uid || isAdmin());
       }
     }
   }
