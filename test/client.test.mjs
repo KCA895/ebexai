@@ -4,17 +4,7 @@ import { renderMarkdown } from '../markdown.js';
 import { createSSEParser } from '../sse.js';
 import { isInsult } from '../toxic.js';
 import { pickVoice } from '../voice.js';
-import { isOwner } from '../owner.js';
 
-test('device and location data is recorded for the verified owner only', () => {
-    const owner = { email: 'kelvinchristianangelo@gmail.com', emailVerified: true };
-    assert.strictEqual(isOwner(owner), true);
-    // Without verification anyone could sign up with this address and be recorded
-    assert.strictEqual(isOwner({ ...owner, emailVerified: false }), false);
-    assert.strictEqual(isOwner({ email: 'teman@contoh.test', emailVerified: true }), false);
-    assert.strictEqual(isOwner({ isAnonymous: true }), false);
-    assert.strictEqual(isOwner(null), false);
-});
 
 test('reading aloud prefers a male Indonesian voice and otherwise lowers the pitch', () => {
     const voice = (name, lang = 'id-ID', localService = true) => ({ name, lang, localService });

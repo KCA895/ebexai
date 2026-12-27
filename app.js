@@ -11,7 +11,6 @@ import { createSSEParser } from './sse.js';
 import { collectUserData } from './tracking.js';
 import { canSpeak, canListen, speak, stopSpeaking, listen } from './voice.js';
 import { isInsult } from './toxic.js';
-import { isOwner } from './owner.js';
 
 const firebaseConfig = {
     apiKey: "AIzaSyBAWba58DN7kAWdI0vcHVIVuiOxXX6ZbBY",
@@ -49,6 +48,7 @@ if (APP_CHECK_SITE_KEY) {
 const auth = getAuth(app);
 const db = getFirestore(app);
 
+const CONSENT_KEY = 'ebex_consent_v1';
 const BOT_AVATAR = '<div class="message-icon bot-avatar"><img src="IMG_20241005_231150.jpg" alt="EBEX AI" /></div>';
 
 let currentUser = null;
@@ -243,6 +243,7 @@ onAuthStateChanged(auth, async (user) => {
         $('chat-search').value = '';
         $('chat-title').textContent = 'Chat baru';
         resetChatList();
+        $('consent-modal').hidden = true;
         return;
     }
 
@@ -250,7 +251,8 @@ onAuthStateChanged(auth, async (user) => {
     // On small screens start with the sidebar closed so it does not cover the chat
     if (window.innerWidth <= 1024) $('chat-sidebar').classList.add('collapsed');
 
-    recordOwner();
+    if (storage.get(CONSENT_KEY) === null) window.openConsent();
+    else applyConsent();
 
     initChatManager(db, user.uid);
     chatLoading = openLastChat();
@@ -308,10 +310,10 @@ window.addEventListener('appinstalled', () => {
 });
 showInstallButtons();
 
-// ========== OWNER-ONLY RECORDING ==========
+// ========== PRIVACY CONSENT ==========
 
-function recordOwner() {
-    if (!isOwner(currentUser)) return;
+function applyConsent() {
+    if (!currentUser || storage.get(CONSENT_KEY) !== 'yes') return;
     if (!analyticsStarted) {
         analyticsStarted = true;
         try { getAnalytics(app); } catch (e) { /* blocked by the browser */ }
@@ -324,6 +326,14 @@ function recordOwner() {
         });
     }
 }
+
+window.openConsent = () => { $('consent-modal').hidden = false; };
+
+window.answerConsent = (agreed) => {
+    storage.set(CONSENT_KEY, agreed ? 'yes' : 'no');
+    $('consent-modal').hidden = true;
+    applyConsent();
+};
 
 // ========== SENDING MESSAGES ==========
 

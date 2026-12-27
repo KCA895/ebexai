@@ -31,6 +31,7 @@
         .btn-login:hover { background:var(--accent); filter:brightness(1.1); }
         .btn-login svg { display:none; }
         .login-error { color:var(--danger); }
+        .btn-google-admin { height:46px; border:1px solid var(--line); border-radius:10px; font-weight:700; }
         .dashboard-container { max-width:960px; margin:0 auto; }
         .dashboard-header, .section-header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px; margin-bottom:24px; }
         .dashboard-header h1 { font-size:22px; }
@@ -84,6 +85,7 @@
                     <input type="password" id="admin-password" placeholder="Password" />
                 </div>
                 <div id="login-error" class="login-error" style="display: none;"></div>
+                <button type="button" onclick="adminGoogle()" class="btn-google-admin">Masuk dengan Google</button>
                 <button onclick="adminLogin()" class="btn-login">
                     <span>Masuk</span>
                     <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
@@ -111,7 +113,7 @@
                 <div class="stat-value" id="stat-total-users">0</div>
             </div>
             <div class="stat-card">
-                <h3>Sesi aktif</h3>
+                <h3>Total sesi</h3>
                 <div class="stat-value" id="stat-sessions">0</div>
             </div>
             <div class="stat-card">
@@ -138,7 +140,7 @@
 
     <script type="module">
         import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js';
-        import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js';
+        import { getAuth, signInWithEmailAndPassword, signInWithPopup, GoogleAuthProvider, onAuthStateChanged, signOut } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js';
         import { getFirestore, collection, getDocs, query, orderBy } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js';
         // Everything stored by users is untrusted text and must be escaped before it is shown.
         import { escapeHtml } from './markdown.js';
@@ -153,7 +155,8 @@
             measurementId: "G-Q93SLJQ0W5"
         };
 
-        const app = initializeApp(firebaseConfig);
+        // A separate sign-in from the chat site: opening this page must not sign a visitor out there.
+        const app = initializeApp(firebaseConfig, 'admin');
         const auth = getAuth(app);
         const db = getFirestore(app);
 
@@ -181,7 +184,7 @@
                 if (user && user.email !== ADMIN_EMAIL) {
                     // User logged in but not admin - sign them out
                     signOut(auth);
-                    showError('Access denied. Only admin can access this dashboard.');
+                    showError('Akun itu bukan admin.');
                 }
             }
         });
@@ -192,13 +195,13 @@
             const password = document.getElementById('admin-password').value;
 
             if (!email || !password) {
-                showError('Please enter email and password');
+                showError('Isi email dan password dulu.');
                 return;
             }
 
             // Check if email is admin
             if (email !== ADMIN_EMAIL) {
-                showError('Access denied. You are not authorized to access this dashboard.');
+                showError('Akun itu bukan admin.');
                 return;
             }
 
@@ -207,13 +210,26 @@
                 // Success handled by onAuthStateChanged
             } catch (error) {
                 if (error.code === 'auth/invalid-credential' || error.code === 'auth/wrong-password') {
-                    showError('Invalid password');
+                    showError('Email atau password salah.');
                 } else if (error.code === 'auth/user-not-found') {
-                    showError('Admin account not found. Please create account first.');
+                    showError('Akun admin belum terdaftar.');
                 } else if (error.code === 'auth/too-many-requests') {
-                    showError('Too many failed attempts. Please try again later.');
+                    showError('Terlalu banyak percobaan. Tunggu sebentar.');
                 } else {
-                    showError('Login failed: ' + error.message);
+                    showError(`Gagal masuk (${error.code || error.message}).`);
+                }
+            }
+        };
+
+        window.adminGoogle = async () => {
+            hideError();
+            const provider = new GoogleAuthProvider();
+            provider.setCustomParameters({ login_hint: ADMIN_EMAIL, prompt: 'select_account' });
+            try {
+                await signInWithPopup(auth, provider);
+            } catch (error) {
+                if (!['auth/popup-closed-by-user', 'auth/cancelled-popup-request'].includes(error.code)) {
+                    showError(`Gagal masuk dengan Google (${error.code || error.message}).`);
                 }
             }
         };
@@ -320,7 +336,9 @@
                 displayUsers(currentFilter);
             } catch (error) {
                 console.error(error);
-                container.innerHTML = '<div class="no-data">Data gagal dimuat. Tekan Muat ulang.</div>';
+                container.innerHTML = error.code === 'permission-denied'
+                    ? '<div class="no-data">Database menolak. Tekan Keluar, lalu masuk dengan Google supaya email kamu terverifikasi.</div>'
+                    : '<div class="no-data">Data gagal dimuat. Tekan Muat ulang.</div>';
             }
         };
 

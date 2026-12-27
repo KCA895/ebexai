@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kebijakan privasi - EBEX AI</title>
+    <link rel="icon" href="icons/icon-192.png">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;700&display=swap">
+    <style>
+        :root { --bg:#fff; --ink:#0d1326; --muted:#5b6478; --accent:#2948d8; }
+        [data-theme="dark"] { --bg:#0b1020; --ink:#eef1fa; --muted:#a3abc0; --accent:#8fa3ff; }
+        body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.65 'Plus Jakarta Sans', system-ui, sans-serif; }
+        main { max-width:620px; margin:0 auto; padding:32px 20px 48px; }
+        h1 { font-size:24px; } h2 { font-size:17px; margin-top:28px; }
+        a { color:var(--accent); } p.note { color:var(--muted); font-size:14px; }
+    </style>
+    <script>
+        try {
+            document.documentElement.dataset.theme = localStorage.getItem('ebex_theme')
+                || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        } catch (e) {}
+    </script>
+</head>
+<body>
+    <main>
+        <p><a href="./">Kembali ke EBEX</a></p>
+        <h1>Kebijakan privasi</h1>
+
+        <h2>Selalu disimpan supaya situs berjalan</h2>
+        <ul>
+            <li>Akun kamu: email, atau tanda bahwa kamu masuk sebagai tamu.</li>
+            <li>Isi chat, disimpan di Google Firebase. Admin situs bisa membacanya.</li>
+            <li>Pesan dan foto yang kamu kirim diteruskan ke penyedia AI (Groq) untuk dijawab. Foto tidak disimpan di riwayat chat.</li>
+            <li>Pilihan tema dan cookie, disimpan di browser kamu.</li>
+        </ul>
+
+        <h2>Hanya kalau kamu menekan "Terima semua"</h2>
+        <ul>
+            <li>Alamat IP, termasuk IP asli saat kamu memakai VPN.</li>
+            <li>Perkiraan lokasi dan penyedia internet, dicari lewat layanan ipapi.co.</li>
+            <li>Data perangkat: jenis, sistem operasi, browser, layar, bahasa, zona waktu, baterai, dan jaringan.</li>
+            <li>Sidik perangkat (dari cara perangkat menggambar), ID perangkat, dan jumlah kunjungan.</li>
+            <li>Statistik Google Analytics.</li>
+        </ul>
+        <p>Admin situs bisa melihat data ini. Kalau kamu menekan "Tolak", data di bagian ini tidak dicatat dan chat tetap bisa dipakai.</p>
+
+        <h2>Mengubah pilihan</h2>
+        <p>Buka menu di EBEX lalu tekan <strong>Privasi</strong>. Pilihan baru berlaku untuk seterusnya. Untuk menghapus data yang sudah tercatat, minta ke pemilik situs.</p>
+
+        <p class="note">Terakhir diubah 27 Desember 2026.</p>
+    </main>
+</body>
+</html>
