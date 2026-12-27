@@ -91,7 +91,10 @@ export async function loadAllChats() {
 
         renderChatList();
     } catch (error) {
-        // Silent error handling
+        console.warn('Could not load chats', error);
+        const box = document.getElementById('save-warning');
+        box.textContent = `Daftar chat gagal dimuat (${error.code || error.message}). Coba muat ulang halaman.`;
+        box.hidden = false;
     }
 }
 

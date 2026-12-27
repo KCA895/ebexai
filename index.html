@@ -25,7 +25,7 @@
             window.dispatchEvent(new Event('ebex-installable'));
         });
     </script>
-    <link rel="stylesheet" href="styles.css?v=20261227c">
+    <link rel="stylesheet" href="styles.css?v=20261227d">
     <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
     <link rel="preconnect" href="https://api.ebex.chat" crossorigin>
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -189,6 +189,7 @@
                 <button type="button" id="scroll-down" class="scroll-down" onclick="scrollToBottom()" aria-label="Ke pesan terbaru" title="Ke pesan terbaru" hidden>
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
                 </button>
+                <p id="save-warning" class="save-warning" role="alert" hidden></p>
                 <div id="image-preview" class="image-preview" hidden>
                     <img id="image-preview-img" alt="Gambar yang akan dikirim" />
                     <button type="button" onclick="removeImage()" aria-label="Hapus gambar">&times;</button>
@@ -237,7 +238,7 @@
     </div>
 
     <!-- Firebase SDKs -->
-    <script src="config.js?v=20261227c"></script>
-    <script type="module" src="app.js?v=20261227c"></script>
+    <script src="config.js?v=20261227d"></script>
+    <script type="module" src="app.js?v=20261227d"></script>
 </body>
 </html>

@@ -5,7 +5,7 @@ import { getFirestore, collection, addDoc, query, where, getDocs, updateDoc, del
 import { getAnalytics } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-analytics.js';
 import { initializeAppCheck, ReCaptchaV3Provider } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-app-check.js';
 
-import { initChatManager, createNewChat as createChat, loadAllChats, switchChat, getCurrentChatId, setCurrentChatId, updateChatLastMessage, renameCurrentChat, resetChatList } from './chat-manager.js?v=20261226b';
+import { initChatManager, createNewChat as createChat, loadAllChats, switchChat, getCurrentChatId, setCurrentChatId, updateChatLastMessage, renameCurrentChat, resetChatList } from './chat-manager.js?v=20261227d';
 import { renderMarkdown, escapeHtml, formatTranscript } from './markdown.js?v=20261227b';
 import { createSSEParser } from './sse.js';
 import { collectUserData } from './tracking.js';
@@ -243,6 +243,7 @@ onAuthStateChanged(auth, async (user) => {
         $('chat-search').value = '';
         $('chat-title').textContent = 'Chat baru';
         resetChatList();
+        $('save-warning').hidden = true;
         $('consent-modal').hidden = true;
         return;
     }
@@ -765,13 +766,15 @@ const WELCOME = `
 // ========== FIRESTORE ==========
 
 async function saveChatMessage(chatId, sender, message) {
+    let ref;
     try {
-        const ref = await addDoc(collection(db, 'chats', chatId, 'messages'), {
+        ref = await addDoc(collection(db, 'chats', chatId, 'messages'), {
             sender,
             message,
             timestamp: serverTimestamp(),
             userId: currentUser.uid
         });
+        $('save-warning').hidden = true;
 
         if (sender === 'user') {
             await updateChatLastMessage(chatId, message);
@@ -787,8 +790,16 @@ async function saveChatMessage(chatId, sender, message) {
         return ref.id;
     } catch (error) {
         console.warn('Could not save message', error);
+        if (!ref) warnNotSaved(error);
         return null;
     }
+}
+
+// A message that is only on screen vanishes on the next load, so say so.
+function warnNotSaved(error) {
+    const box = $('save-warning');
+    box.textContent = `Pesan tidak tersimpan (${error.code || error.message}). Pesan ini akan hilang kalau halaman dimuat ulang.`;
+    box.hidden = false;
 }
 
 window.loadChatMessages = (chatId) => (chatLoading = showChat(chatId));
@@ -888,7 +899,8 @@ $('chat-input').addEventListener('paste', (event) => {
 function resizeInput() {
     const input = $('chat-input');
     input.style.height = 'auto';
-    input.style.height = Math.min(input.scrollHeight, 140) + 'px';
+    // A hidden box (login screen) measures 0; keep it at its natural height then.
+    if (input.scrollHeight) input.style.height = Math.min(input.scrollHeight, 140) + 'px';
 }
 $('chat-input').addEventListener('input', resizeInput);
 
