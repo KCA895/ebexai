@@ -25,7 +25,9 @@
             window.dispatchEvent(new Event('ebex-installable'));
         });
     </script>
-    <link rel="stylesheet" href="styles.css?v=20261227b">
+    <link rel="stylesheet" href="styles.css?v=20261227c">
+    <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+    <link rel="preconnect" href="https://api.ebex.chat" crossorigin>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;700&display=swap" rel="stylesheet">
@@ -198,6 +200,7 @@
                     </button>
                     <textarea
                         id="chat-input"
+                        aria-label="Tulis pesan"
                         rows="1"
                         maxlength="4000"
                         placeholder="Tulis pesan..."
@@ -234,7 +237,7 @@
     </div>
 
     <!-- Firebase SDKs -->
-    <script src="config.js?v=20261227b"></script>
-    <script type="module" src="app.js?v=20261227b"></script>
+    <script src="config.js?v=20261227c"></script>
+    <script type="module" src="app.js?v=20261227c"></script>
 </body>
 </html>

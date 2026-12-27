@@ -422,12 +422,14 @@ window.editMessage = async (button) => {
     if (activeRequest || preparing) return;
     const chatId = getCurrentChatId();
     const question = button.closest('.user-message');
-    await question.saved;
     const removed = [question];
     for (let next = question.nextElementSibling; next; next = next.nextElementSibling) removed.push(next);
     removed.forEach((node) => node.remove());
-    await Promise.all(removed.filter((node) => node.dataset.docId)
-        .map((node) => deleteDoc(doc(db, 'chats', chatId, 'messages', node.dataset.docId)).catch(() => {})));
+    // Deleted once saved, without making the person wait for the input box
+    removed.forEach(async (node) => {
+        await node.saved;
+        if (node.dataset.docId) await deleteDoc(doc(db, 'chats', chatId, 'messages', node.dataset.docId)).catch(() => {});
+    });
 
     if (question.dataset.image && lastImage?.chatId === chatId) {
         pendingImage = lastImage.data;
@@ -601,9 +603,13 @@ async function streamReply(chatId, image, previousSave, recall = false) {
     }
 
     if (!fullText) return false;
-    await previousSave;
-    const id = await saveChatMessage(chatId, 'bot', fullText);
-    if (node) node.dataset.docId = id || '';
+    const saving = (async () => {
+        await previousSave;
+        const id = await saveChatMessage(chatId, 'bot', fullText);
+        if (node) node.dataset.docId = id || '';
+    })();
+    if (node) node.saved = saving;
+    await saving;
     return true;
 }
 
@@ -617,7 +623,6 @@ window.regenerateReply = async (button) => {
         node = notice.previousElementSibling;
         notice.remove();
     }
-    const oldId = node.dataset.docId;
     const question = node.previousElementSibling;
     const recall = !question?.dataset.image;
     const usesImage = !recall || lastImage?.followUps < IMAGE_FOLLOW_UPS;
@@ -625,6 +630,8 @@ window.regenerateReply = async (button) => {
 
     node.remove();
     const ok = await streamReply(chatId, image, undefined, recall);
+    await node.saved;   // the old answer may still have been on its way to the database
+    const oldId = node.dataset.docId;
     if (getCurrentChatId() !== chatId) return;
     if (ok && oldId) {
         await deleteDoc(doc(db, 'chats', chatId, 'messages', oldId)).catch(() => {});
