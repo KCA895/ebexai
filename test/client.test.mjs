@@ -1,6 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert';
-import { renderMarkdown } from '../markdown.js';
+import { renderMarkdown, formatTranscript } from '../markdown.js';
+
+test('a code block gets a copy button and keeps its content escaped', () => {
+    const html = renderMarkdown('```\n<b>x</b>\n```');
+    assert.match(html, /<button type="button" class="code-copy" aria-label="Salin kode"><\/button><pre><code>&lt;b&gt;x&lt;\/b&gt;<\/code><\/pre>/);
+});
+
+test('a downloaded chat names who said what', () => {
+    const text = formatTranscript('Uji', [{ role: 'user', content: 'halo' }, { role: 'assistant', content: 'apa' }]);
+    assert.strictEqual(text, 'Uji\n\nKamu:\nhalo\n\nEBEX:\napa\n');
+});
 import { createSSEParser } from '../sse.js';
 import { isInsult } from '../toxic.js';
 import { pickVoice } from '../voice.js';
@@ -48,7 +58,7 @@ test('numbered and bullet lists render, even right after a sentence', () => {
 });
 
 test('code blocks and tables render', () => {
-    assert.strictEqual(renderMarkdown('```js\nconst a = "<b>";\n```'), '<pre><code>const a = &quot;&lt;b&gt;&quot;;</code></pre>');
+    assert.strictEqual(renderMarkdown('```js\nconst a = "<b>";\n```'), '<div class="code-block"><button type="button" class="code-copy" aria-label="Salin kode"></button><pre><code>const a = &quot;&lt;b&gt;&quot;;</code></pre></div>');
     assert.match(renderMarkdown('| a | b |\n|---|---|\n| 1 | 2 |'), /<th>a<\/th><th>b<\/th>.*<td>1<\/td><td>2<\/td>/);
 });
 

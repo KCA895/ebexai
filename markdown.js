@@ -31,6 +31,12 @@ const isTableStart = (lines, i) =>
 const startsBlock = (lines, i) =>
     [BULLET, NUMBER, HEADING, QUOTE, FENCE].some((re) => re.test(lines[i])) || isTableStart(lines, i);
 
+// Plain text version of a chat, for downloading.
+export function formatTranscript(title, messages) {
+    const lines = messages.map((m) => `${m.role === 'user' ? 'Kamu' : 'EBEX'}:\n${m.content}\n`);
+    return `${title}\n\n${lines.join('\n')}`;
+}
+
 export function renderMarkdown(source) {
     const lines = String(source).replace(/\r\n?/g, '\n').split('\n');
     const html = [];
@@ -51,7 +57,7 @@ export function renderMarkdown(source) {
             i++;
             while (i < lines.length && !FENCE.test(lines[i])) code.push(lines[i++]);
             i++;
-            html.push(`<pre><code>${escapeHtml(code.join('\n'))}</code></pre>`);
+            html.push(`<div class="code-block"><button type="button" class="code-copy" aria-label="Salin kode"></button><pre><code>${escapeHtml(code.join('\n'))}</code></pre></div>`);
         } else if (HEADING.test(line)) {
             html.push(`<h4>${inline(line.match(HEADING)[1])}</h4>`);
             i++;

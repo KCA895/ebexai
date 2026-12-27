@@ -199,7 +199,7 @@ button:disabled { opacity: 0.55; cursor: default; }
 .message { display: flex; gap: 12px; margin-bottom: 26px; flex-shrink: 0; }
 .message-content { min-width: 0; overflow-wrap: anywhere; line-height: 1.7; }
 
-.user-message { justify-content: flex-end; }
+.user-message { flex-direction: column; align-items: flex-end; gap: 2px; }
 .user-message .message-content { max-width: 80%; padding: 10px 16px; border-radius: 20px 20px 6px 20px; background: var(--fill); }
 
 .message-icon { width: 30px; height: 30px; flex-shrink: 0; margin-top: 1px; }
@@ -248,6 +248,18 @@ button:disabled { opacity: 0.55; cursor: default; }
 .message-content code { padding: 2px 6px; border-radius: 6px; background: var(--fill); font: 0.875em ui-monospace, 'SF Mono', Menlo, monospace; }
 .message-content pre { padding: 14px 16px; border-radius: 12px; background: var(--side); overflow-x: auto; }
 .message-content pre code { padding: 0; background: none; white-space: pre; overflow-wrap: normal; }
+.code-block { position: relative; }
+.code-block pre { padding-top: 40px; }
+.code-copy { position: absolute; top: 6px; right: 6px; height: 30px; padding: 0 10px; border-radius: 8px; font-size: 12.5px; color: var(--muted); }
+.code-copy::after { content: 'Salin kode'; }
+.code-copy.copied { color: var(--accent); }
+.code-copy.copied::after { content: 'Tersalin'; }
+.msg-edit-btn { display: none; min-height: 32px; padding: 0 10px; font-size: 13px; color: var(--muted); }
+.msg-edit-btn:hover { color: var(--accent); }
+/* only the newest question can be rewritten */
+.user-message:not(:has(~ .user-message)) .msg-edit-btn { display: block; }
+.scroll-down { position: absolute; left: 50%; top: -48px; transform: translateX(-50%); width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--line); background: var(--bg); box-shadow: 0 4px 14px rgba(8, 12, 24, 0.14); z-index: 5; }
+.scroll-down[hidden] { display: none; }
 .table-wrap { overflow-x: auto; }
 .message-content table { border-collapse: collapse; font-size: 14px; }
 .message-content th, .message-content td { padding: 7px 14px 7px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: normal; }
@@ -281,7 +293,7 @@ button:disabled { opacity: 0.55; cursor: default; }
 
 /* ========== COMPOSER ========== */
 
-.chat-input-container { padding: 8px max(12px, calc((100% - var(--column)) / 2)) calc(14px + env(safe-area-inset-bottom)); }
+.chat-input-container { position: relative; padding: 8px max(12px, calc((100% - var(--column)) / 2)) calc(14px + env(safe-area-inset-bottom)); }
 .input-wrapper {
     display: flex;
     align-items: flex-end;

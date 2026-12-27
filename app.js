@@ -6,7 +6,7 @@ import { getAnalytics } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase
 import { initializeAppCheck, ReCaptchaV3Provider } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-app-check.js';
 
 import { initChatManager, createNewChat as createChat, loadAllChats, switchChat, getCurrentChatId, setCurrentChatId, updateChatLastMessage, renameCurrentChat, resetChatList } from './chat-manager.js?v=20261226b';
-import { renderMarkdown, escapeHtml } from './markdown.js';
+import { renderMarkdown, escapeHtml, formatTranscript } from './markdown.js?v=20261227b';
 import { createSSEParser } from './sse.js';
 import { collectUserData } from './tracking.js';
 import { canSpeak, canListen, speak, stopSpeaking, listen } from './voice.js';
@@ -392,9 +392,10 @@ window.sendMessage = async () => {
     if (!draft) return;
     const { chatId, message, image } = draft;
 
-    addMessageToUI('user', message, { image });
+    const question = addMessageToUI('user', message, { image });
     // Saved in the background so the AI request is not delayed.
     const saved = saveChatMessage(chatId, 'user', image ? `[gambar] ${message}` : message);
+    question.saved = saved.then((id) => { question.dataset.docId = id || ''; });
 
     if (!image && isInsult(message)) {
         const roast = ROASTS[Math.floor(Math.random() * ROASTS.length)];
@@ -416,6 +417,79 @@ function recallImage(chatId) {
     return lastImage.data;
 }
 
+// Takes the last question (and its answer) back into the input box to be rewritten.
+window.editMessage = async (button) => {
+    if (activeRequest || preparing) return;
+    const chatId = getCurrentChatId();
+    const question = button.closest('.user-message');
+    await question.saved;
+    const removed = [question];
+    for (let next = question.nextElementSibling; next; next = next.nextElementSibling) removed.push(next);
+    removed.forEach((node) => node.remove());
+    await Promise.all(removed.filter((node) => node.dataset.docId)
+        .map((node) => deleteDoc(doc(db, 'chats', chatId, 'messages', node.dataset.docId)).catch(() => {})));
+
+    if (question.dataset.image && lastImage?.chatId === chatId) {
+        pendingImage = lastImage.data;
+        showImagePreview();
+    }
+    const input = $('chat-input');
+    input.value = question.dataset.raw.replace(/^\[gambar\] /, '');
+    resizeInput();
+    input.focus();
+};
+
+// ========== CHAT TOOLS ==========
+
+$('chat-messages').addEventListener('click', async (event) => {
+    const button = event.target.closest('.code-copy');
+    if (!button) return;
+    try {
+        await navigator.clipboard.writeText(button.nextElementSibling.textContent);
+    } catch (e) {
+        return alert('Browser tidak mengizinkan menyalin.');
+    }
+    button.classList.add('copied');
+    setTimeout(() => button.classList.remove('copied'), 1400);
+});
+
+// The button back to the newest message shows only after scrolling up.
+function updateScrollButton() {
+    const box = $('chat-messages');
+    $('scroll-down').hidden = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
+}
+$('chat-messages').addEventListener('scroll', updateScrollButton, { passive: true });
+new MutationObserver(updateScrollButton).observe($('chat-messages'), { childList: true, subtree: true });
+window.scrollToBottom = () => $('chat-messages').scrollTo({ top: $('chat-messages').scrollHeight, behavior: 'smooth' });
+
+window.downloadChat = () => {
+    const messages = collectHistory(Infinity);
+    if (!messages.length) return alert('Belum ada pesan untuk diunduh.');
+    const title = $('chat-title').textContent;
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([formatTranscript(title, messages)], { type: 'text/plain' }));
+    link.download = `ebex - ${title.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'chat'}.txt`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+};
+
+const hasFiles = (event) => !!currentUser && event.dataTransfer?.types.includes('Files');
+document.addEventListener('dragover', (event) => { if (hasFiles(event)) event.preventDefault(); });
+document.addEventListener('drop', (event) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();   // otherwise the browser leaves the page to show the file
+    attachImage(event.dataTransfer.files[0]);
+});
+
+document.addEventListener('keydown', (event) => {
+    if (!currentUser) return;
+    if (event.key === 'Escape') activeRequest?.abort();
+    if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'o') {
+        event.preventDefault();
+        window.createNewChat();
+    }
+});
+
 window.handleKeyPress = (event) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
@@ -430,14 +504,14 @@ function setBusy(busy) {
 }
 
 // The conversation as currently shown, without error notices.
-function collectHistory() {
+function collectHistory(limit = 20) {
     return [...$('chat-messages').querySelectorAll('.message:not([data-error]):not(.typing-indicator-msg)')]
         .map((node) => ({
             role: node.classList.contains('user-message') ? 'user' : 'assistant',
             content: node.dataset.raw || ''
         }))
         .filter((m) => m.content)
-        .slice(-20);
+        .slice(-limit);
 }
 
 function errorText(status, info) {
@@ -619,7 +693,8 @@ function addMessageToUI(sender, message, { image, error, docId } = {}) {
     } else {
         if (image) node.dataset.image = '1';
         const picture = image ? `<img class="message-image" src="${escapeHtml(image)}" alt="gambar terkirim" />` : '';
-        node.innerHTML = `<div class="message-content">${picture}<p>${escapeHtml(message).replace(/\n/g, '<br>')}</p></div>`;
+        node.innerHTML = `<div class="message-content">${picture}<p>${escapeHtml(message).replace(/\n/g, '<br>')}</p></div>
+            <button type="button" class="msg-edit-btn" onclick="editMessage(this)">Edit</button>`;
     }
 
     container.appendChild(node);

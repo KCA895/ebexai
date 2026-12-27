@@ -25,7 +25,7 @@
             window.dispatchEvent(new Event('ebex-installable'));
         });
     </script>
-    <link rel="stylesheet" href="styles.css?v=20261227a">
+    <link rel="stylesheet" href="styles.css?v=20261227b">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;700&display=swap" rel="stylesheet">
@@ -165,6 +165,9 @@
                     <button onclick="toggleTheme()" class="icon-btn" title="Mode terang / gelap" aria-label="Mode terang / gelap">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>
                     </button>
+                    <button onclick="downloadChat()" class="icon-btn" title="Unduh chat" aria-label="Unduh chat">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>
+                    </button>
                     <button onclick="renameCurrentChat()" class="icon-btn" title="Ganti nama chat" aria-label="Ganti nama chat">
                         <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
                             <path d="M14.1667 2.5C14.3856 2.28113 14.6454 2.10752 14.9313 1.98906C15.2171 1.87061 15.5236 1.80965 15.8333 1.80965C16.1431 1.80965 16.4496 1.87061 16.7354 1.98906C17.0213 2.10752 17.281 2.28113 17.5 2.5C17.7189 2.71887 17.8925 2.97863 18.0109 3.26449C18.1294 3.55035 18.1904 3.85688 18.1904 4.16667C18.1904 4.47645 18.1294 4.78298 18.0109 5.06884C17.8925 5.3547 17.7189 5.61446 17.5 5.83333L6.25 17.0833L1.66667 18.3333L2.91667 13.75L14.1667 2.5Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
@@ -181,6 +184,9 @@
             <div id="chat-messages" class="chat-messages"></div>
 
             <div class="chat-input-container">
+                <button type="button" id="scroll-down" class="scroll-down" onclick="scrollToBottom()" aria-label="Ke pesan terbaru" title="Ke pesan terbaru" hidden>
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
+                </button>
                 <div id="image-preview" class="image-preview" hidden>
                     <img id="image-preview-img" alt="Gambar yang akan dikirim" />
                     <button type="button" onclick="removeImage()" aria-label="Hapus gambar">&times;</button>
@@ -228,7 +234,7 @@
     </div>
 
     <!-- Firebase SDKs -->
-    <script src="config.js?v=20261227a"></script>
-    <script type="module" src="app.js?v=20261227a"></script>
+    <script src="config.js?v=20261227b"></script>
+    <script type="module" src="app.js?v=20261227b"></script>
 </body>
 </html>
