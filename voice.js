@@ -67,3 +67,67 @@ export function listen({ onText, onEnd, onError }) {
     recognition.start();
     return { stop: () => recognition.abort() };
 }
+
+// Browsers on phones only allow speech that was first started by a tap.
+export function primeSpeech() {
+    window.speechSynthesis.speak(new SpeechSynthesisUtterance(''));
+}
+
+// Hands-free turns: listen, send what was heard, read the answer, listen again.
+export function createVoiceChat({ listen, ask, speak, stopSpeaking, onState, onError }) {
+    let active = false;
+    let turnId = 0;      // bumped on stop, so late callbacks do nothing
+    let microphone = null;
+    let silentTurns = 0;
+
+    function stop() {
+        if (!active) return;
+        active = false;
+        turnId++;
+        microphone?.stop();
+        microphone = null;
+        stopSpeaking();
+        onState('off');
+    }
+
+    function hear() {
+        const turn = turnId;
+        let heard = '';
+        onState('listening');
+        try {
+            microphone = listen({
+                onText: (text) => { heard = text; },
+                onError: (code) => { if (turn === turnId) { stop(); onError(code); } },
+                onEnd: () => { if (turn === turnId) reply(heard.trim()); }
+            });
+        } catch {
+            stop();
+            onError('unavailable');
+        }
+    }
+
+    async function reply(text) {
+        microphone = null;
+        if (!text) return ++silentTurns >= 2 ? stop() : hear();
+        silentTurns = 0;
+        const turn = turnId;
+        onState('thinking');
+        const answer = await ask(text);
+        if (turn !== turnId) return;
+        if (!answer) return stop();
+        onState('speaking');
+        speak(answer, () => { if (turn === turnId) hear(); });
+    }
+
+    return {
+        get active() { return active; },
+        start() {
+            if (active) return;
+            active = true;
+            silentTurns = 0;
+            turnId++;
+            hear();
+        },
+        stop
+    };
+}

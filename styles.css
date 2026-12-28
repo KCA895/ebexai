@@ -260,6 +260,14 @@ button:disabled { opacity: 0.55; cursor: default; }
 .user-message:not(:has(~ .user-message)) .msg-edit-btn { display: block; }
 .scroll-down { position: absolute; left: 50%; top: -48px; transform: translateX(-50%); width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--line); background: var(--bg); box-shadow: 0 4px 14px rgba(8, 12, 24, 0.14); z-index: 5; }
 .scroll-down[hidden] { display: none; }
+.followups { display: none; flex-wrap: wrap; justify-content: center; gap: 6px; padding-bottom: 8px; }
+.followups button { min-height: 36px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 18px; font-size: 13px; }
+.followups button:hover { border-color: var(--accent); }
+#chat-container:has(#chat-messages > .bot-message:last-child:not([data-error], .streaming-message, .typing-indicator-msg)) .followups { display: flex; }
+#btn-voice[hidden] { display: none; }
+#btn-voice.is-active { background: var(--accent); color: var(--bg); }
+.voice-status { display: block; width: 100%; min-height: 36px; margin-bottom: 8px; font-size: 13px; color: var(--accent); }
+.voice-status[hidden] { display: none; }
 .save-warning { margin: 0 6px 8px; font-size: 13px; color: var(--danger); }
 .table-wrap { overflow-x: auto; }
 .message-content table { border-collapse: collapse; font-size: 14px; }
@@ -371,6 +379,10 @@ button:disabled { opacity: 0.55; cursor: default; }
     .msg-action { opacity: 1; }
 }
 
+/* Five header buttons: narrower on phones so the chat title stays readable */
+@media (max-width: 420px) {
+    .header-actions .icon-btn { width: 38px; }
+}
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; }
     .pet-zzz span:nth-child(3) { opacity: 1; }

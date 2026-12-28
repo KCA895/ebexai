@@ -9,7 +9,7 @@ import { initChatManager, createNewChat as createChat, loadAllChats, switchChat,
 import { renderMarkdown, escapeHtml, formatTranscript } from './markdown.js?v=20261227b';
 import { createSSEParser } from './sse.js';
 import { collectUserData } from './tracking.js';
-import { canSpeak, canListen, speak, stopSpeaking, listen } from './voice.js';
+import { canSpeak, canListen, speak, stopSpeaking, listen, createVoiceChat, primeSpeech } from './voice.js?v=20261228b';
 import { isInsult } from './toxic.js';
 
 const firebaseConfig = {
@@ -225,6 +225,7 @@ onAuthStateChanged(auth, async (user) => {
     userDataCollected = false;
     pendingImage = lastImage = null;
     showImagePreview();
+    voiceChat.stop();
     stopSpeaking();
     stopDictation();
 
@@ -237,6 +238,7 @@ onAuthStateChanged(auth, async (user) => {
         setSignupMode(false);
         sessionId = null;
         // Nothing from this account may stay behind for the next one.
+        dropDrafts();
         $('chat-messages').innerHTML = '';
         $('chat-input').value = '';
         resizeInput();
@@ -358,12 +360,12 @@ async function chatReady() {
 }
 
 // Moves what was typed out of the input box, together with the chat it belongs to.
-async function takeDraft() {
+async function takeDraft(preset) {
     // Sending before the history is shown would mix up the order of the messages.
     await chatReady();
     const input = $('chat-input');
-    const image = pendingImage;
-    const message = input.value.trim() || (image ? 'ini gambar apa?' : '');
+    const image = preset ? null : pendingImage;
+    const message = preset || input.value.trim() || (image ? 'ini gambar apa?' : '');
     if (!message || !currentUser) return null;
     stopDictation();
 
@@ -376,20 +378,23 @@ async function takeDraft() {
         }
     }
 
-    input.value = '';
-    resizeInput();
-    pendingImage = null;
-    showImagePreview();
+    if (!preset) {
+        input.value = '';
+        resizeInput();
+        pendingImage = null;
+        showImagePreview();
+    }
     if (image) lastImage = { chatId, data: image, followUps: IMAGE_FOLLOW_UPS };
     return { chatId, message, image };
 }
 
-window.sendMessage = async () => {
+window.sendMessage = async (preset, spoken) => {
+    if (!spoken) voiceChat.stop();
     // While a reply is being written, the send button works as a stop button.
     if (activeRequest) return activeRequest.abort();
     if (preparing) return;   // a second Enter must not send the same text twice
     preparing = true;
-    const draft = await takeDraft().finally(() => { preparing = false; });
+    const draft = await takeDraft(typeof preset === 'string' ? preset : null).finally(() => { preparing = false; });
     if (!draft) return;
     const { chatId, message, image } = draft;
 
@@ -486,7 +491,10 @@ document.addEventListener('drop', (event) => {
 
 document.addEventListener('keydown', (event) => {
     if (!currentUser) return;
-    if (event.key === 'Escape') activeRequest?.abort();
+    if (event.key === 'Escape') {
+        voiceChat.stop();
+        activeRequest?.abort();
+    }
     if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'o') {
         event.preventDefault();
         window.createNewChat();
@@ -595,7 +603,9 @@ async function streamReply(chatId, image, previousSave, recall = false) {
             cancelAnimationFrame(frame);
             node.dataset.raw = fullText;
             paint();
+            const nearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 120;
             node.classList.remove('streaming-message');
+            if (nearBottom) container.scrollTop = container.scrollHeight;
         }
         if (activeRequest === controller) {
             activeRequest = null;
@@ -670,6 +680,7 @@ const messageText = (button) => button.closest('.msg-stack').querySelector('.mes
 
 window.speakMessage = (button) => {
     if (button.classList.contains('is-speaking')) return stopSpeaking();
+    voiceChat.stop();
     const show = (on) => {
         button.classList.toggle('is-speaking', on);
         button.title = button.ariaLabel = on ? 'Berhenti membaca' : 'Dengarkan';
@@ -746,6 +757,10 @@ const SUGGESTIONS = [
     'Cara biar gak begadang terus'
 ];
 
+window.sendFollowUp = (button) => {
+    if (!activeRequest) window.sendMessage(button.textContent);
+};
+
 window.sendSuggestion = (button) => {
     if (activeRequest) return;
     $('chat-input').value = button.textContent;
@@ -805,9 +820,11 @@ function warnNotSaved(error) {
 window.loadChatMessages = (chatId) => (chatLoading = showChat(chatId));
 
 async function showChat(chatId) {
+    voiceChat.stop();
     stopSpeaking();
     const token = ++loadToken;
     activeRequest?.abort();
+    swapDraft(chatId);
     const container = $('chat-messages');
     container.innerHTML = '';
     try {
@@ -821,6 +838,7 @@ async function showChat(chatId) {
             const data = item.data();
             addMessageToUI(data.sender, data.message || '', { docId: item.id });
         });
+        container.scrollTop = container.scrollHeight;
     } catch (error) {
         console.warn('Could not load messages', error);
         if (token === loadToken) addMessageToUI('bot', 'gagal buka chat ini. cek internet terus coba lagi.', { error: true });
@@ -896,6 +914,30 @@ $('chat-input').addEventListener('paste', (event) => {
 
 // ========== INPUT, THEME, PET, APP INSTALL ==========
 
+// Half-typed text stays with its chat, also across a reload of this tab.
+const DRAFT = 'ebex_draft_';
+let draftChat = null;
+
+function keepDraft() {
+    if (draftChat) sessionStorage.setItem(DRAFT + draftChat, $('chat-input').value);
+}
+
+function swapDraft(chatId) {
+    if (chatId === draftChat) return;
+    const input = $('chat-input');
+    keepDraft();
+    // Text typed before the first chat finished loading is kept.
+    if (draftChat || !input.value) input.value = sessionStorage.getItem(DRAFT + chatId) || '';
+    draftChat = chatId;
+    resizeInput();
+}
+window.addEventListener('pagehide', keepDraft);
+
+function dropDrafts() {
+    draftChat = null;
+    Object.keys(sessionStorage).filter((key) => key.startsWith(DRAFT)).forEach((key) => sessionStorage.removeItem(key));
+}
+
 function resizeInput() {
     const input = $('chat-input');
     input.style.height = 'auto';
@@ -912,6 +954,7 @@ function stopDictation() {
 
 window.toggleMic = () => {
     if (dictation) return stopDictation();
+    voiceChat.stop();
     const input = $('chat-input');
     const button = $('btn-mic');
     const typed = input.value.trim();
@@ -939,6 +982,44 @@ window.toggleMic = () => {
 };
 
 $('btn-mic').hidden = !canListen;
+
+// ========== HANDS-FREE VOICE CHAT ==========
+
+const VOICE_STATUS = { listening: 'Mendengarkan...', thinking: 'EBEX lagi mikir...', speaking: 'EBEX lagi ngomong...' };
+
+// Sends what was said and gives back the reply to read, or null if there is none.
+async function askAloud(text) {
+    if (activeRequest) return null;
+    await window.sendMessage(text, true);
+    const last = $('chat-messages').lastElementChild;
+    if (!last?.matches('.bot-message:not([data-error]):not(.typing-indicator-msg)')) return null;
+    return last.querySelector('.message-content').innerText;
+}
+
+const voiceChat = createVoiceChat({
+    listen, ask: askAloud, speak, stopSpeaking,
+    onState: (state) => {
+        const status = $('voice-status');
+        status.hidden = state === 'off';
+        status.textContent = state === 'off' ? '' : `${VOICE_STATUS[state]} Tekan untuk berhenti.`;
+        $('btn-voice').classList.toggle('is-active', state !== 'off');
+    },
+    onError: (code) => alert(code === 'not-allowed'
+        ? 'Izinkan mikrofon dulu di pengaturan browser.'
+        : 'Ngobrol suara tidak bisa jalan di browser ini sekarang.')
+});
+
+window.toggleVoiceChat = () => {
+    if (voiceChat.active) return voiceChat.stop();
+    if (activeRequest) return;
+    stopDictation();
+    stopSpeaking();
+    primeSpeech();
+    voiceChat.start();
+};
+$('btn-voice').hidden = !(canListen && canSpeak);
+// The microphone must not stay on in the background
+document.addEventListener('visibilitychange', () => { if (document.hidden) voiceChat.stop(); });
 
 function showThemeColor() {
     const dark = document.documentElement.dataset.theme === 'dark';

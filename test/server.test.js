@@ -193,3 +193,57 @@ test('token verifier accepts its own project only', async () => {
     await assert.rejects(async () => verify(await sign('other')));
     await assert.rejects(async () => verify(await sign('mine', Math.floor(Date.now() / 1000) - 10)));
 });
+
+// A fake microphone and speaker for the hands-free loop.
+async function voiceHarness(answers = []) {
+    const { createVoiceChat } = await import('../voice.js');
+    const log = [];
+    let mic;
+    let finishSpeaking;
+    const chat = createVoiceChat({
+        listen: (handlers) => { mic = handlers; log.push('listen'); return { stop: () => log.push('mic off') }; },
+        ask: async (text) => { log.push(`ask ${text}`); return answers.shift(); },
+        speak: (text, onEnd) => { log.push(`say ${text}`); finishSpeaking = onEnd; },
+        stopSpeaking: () => log.push('quiet'),
+        onState: () => {},
+        onError: (code) => log.push(`error ${code}`)
+    });
+    const hear = async (text) => { const heard = mic; if (text) heard.onText(text); heard.onEnd(); await new Promise(setImmediate); };
+    return { chat, log, hear, mic: () => mic, spoken: () => finishSpeaking() };
+}
+
+test('voice chat listens, asks, reads the answer and listens again', async () => {
+    const { chat, log, hear, spoken } = await voiceHarness(['halo juga']);
+    chat.start();
+    await hear('halo ebex');
+    spoken();
+    assert.deepStrictEqual(log, ['listen', 'ask halo ebex', 'say halo juga', 'listen']);
+});
+
+test('voice chat switches itself off after two silent turns', async () => {
+    const { chat, log, hear } = await voiceHarness();
+    chat.start();
+    await hear('');
+    await hear('');
+    assert.strictEqual(chat.active, false);
+    assert.deepStrictEqual(log.filter((l) => l === 'listen').length, 2);
+});
+
+test('voice chat stopped while thinking does not speak the late answer', async () => {
+    const { chat, log, hear } = await voiceHarness(['terlambat']);
+    chat.start();
+    const turn = hear('tanya');
+    chat.stop();
+    await turn;
+    assert.ok(!log.includes('say terlambat'), log.join(', '));
+});
+
+test('voice chat stops and reports a blocked microphone', async () => {
+    const { chat, log, mic } = await voiceHarness();
+    chat.start();
+    mic().onError('not-allowed');
+    mic().onEnd();
+    assert.strictEqual(chat.active, false);
+    assert.ok(log.includes('error not-allowed'));
+    assert.strictEqual(log.filter((l) => l === 'listen').length, 1);
+});

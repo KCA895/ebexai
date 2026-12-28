@@ -25,7 +25,7 @@
             window.dispatchEvent(new Event('ebex-installable'));
         });
     </script>
-    <link rel="stylesheet" href="styles.css?v=20261227d">
+    <link rel="stylesheet" href="styles.css?v=20261228b">
     <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
     <link rel="preconnect" href="https://api.ebex.chat" crossorigin>
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -167,6 +167,9 @@
                     <button onclick="toggleTheme()" class="icon-btn" title="Mode terang / gelap" aria-label="Mode terang / gelap">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>
                     </button>
+                    <button type="button" id="btn-voice" onclick="toggleVoiceChat()" class="icon-btn" title="Ngobrol suara" aria-label="Ngobrol suara" hidden>
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 10v4M8 6v12M12 3v18M16 7v10M20 10v4"/></svg>
+                    </button>
                     <button onclick="downloadChat()" class="icon-btn" title="Unduh chat" aria-label="Unduh chat">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>
                     </button>
@@ -189,6 +192,12 @@
                 <button type="button" id="scroll-down" class="scroll-down" onclick="scrollToBottom()" aria-label="Ke pesan terbaru" title="Ke pesan terbaru" hidden>
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
                 </button>
+                <div class="followups" aria-label="Lanjutan cepat">
+                    <button type="button" onclick="sendFollowUp(this)">Lebih singkat</button>
+                    <button type="button" onclick="sendFollowUp(this)">Lebih detail</button>
+                    <button type="button" onclick="sendFollowUp(this)">Kasih contoh</button>
+                </div>
+                <button type="button" id="voice-status" class="voice-status" onclick="toggleVoiceChat()" hidden></button>
                 <p id="save-warning" class="save-warning" role="alert" hidden></p>
                 <div id="image-preview" class="image-preview" hidden>
                     <img id="image-preview-img" alt="Gambar yang akan dikirim" />
@@ -238,7 +247,7 @@
     </div>
 
     <!-- Firebase SDKs -->
-    <script src="config.js?v=20261227d"></script>
-    <script type="module" src="app.js?v=20261227d"></script>
+    <script src="config.js?v=20261228b"></script>
+    <script type="module" src="app.js?v=20261228b"></script>
 </body>
 </html>
