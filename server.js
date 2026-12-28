@@ -9,6 +9,7 @@ const { buildTargets, openStream } = require('./lib/ai');
 const { createVerifier } = require('./lib/auth');
 const { buildConversation, BadRequest } = require('./lib/chat');
 const { createLimiter } = require('./lib/limit');
+const { transcribe, extensionFor } = require('./lib/transcribe');
 
 // Only these files are ever served, so .env and source code stay private.
 const PUBLIC_FILES = [
@@ -37,6 +38,12 @@ function createApp({ env = process.env, verifyToken, fetchImpl, log = console } 
     const perDay = createLimiter({ windowMs: 86400000, max: Number(env.DAILY_PER_USER) || 80 });
     const guestPerIp = createLimiter({ windowMs: 86400000, max: Number(env.GUEST_DAILY_PER_IP) || 15 });
     const guestTotal = createLimiter({ windowMs: 86400000, max: Number(env.GUEST_DAILY_TOTAL) || 50 });
+
+    // Recordings have their own allowance, so talking does not use up the chat limit
+    const voiceMinute = createLimiter({ windowMs: 60000, max: Number(env.VOICE_PER_USER) || 12 });
+    const voiceDay = createLimiter({ windowMs: 86400000, max: Number(env.DAILY_VOICE_PER_USER) || 150 });
+    const guestVoicePerIp = createLimiter({ windowMs: 86400000, max: Number(env.GUEST_DAILY_VOICE_PER_IP) || 30 });
+    const guestVoiceTotal = createLimiter({ windowMs: 86400000, max: Number(env.GUEST_DAILY_VOICE_TOTAL) || 150 });
 
     const origins = (env.ALLOWED_ORIGINS ||
         'https://ebex.chat,https://www.ebex.chat,http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001')
@@ -68,7 +75,7 @@ function createApp({ env = process.env, verifyToken, fetchImpl, log = console } 
         return res.status(429).json({ error: 'Too many requests', code, retryAfter });
     }
 
-    async function requireUser(req, res, next) {
+    const requireUser = (minuteLimit) => async (req, res, next) => {
         const ip = perIp(req.ip || 'unknown');
         if (!ip.allowed) return tooMany(res, ip.retryAfter, 'slow_down');
         const match = /^Bearer (.+)$/.exec(req.headers.authorization || '');
@@ -78,14 +85,14 @@ function createApp({ env = process.env, verifyToken, fetchImpl, log = console } 
         } catch (error) {
             return res.status(401).json({ error: 'Login expired', code: 'auth' });
         }
-        const minute = perUser(req.uid);
+        const minute = minuteLimit(req.uid);
         if (!minute.allowed) return tooMany(res, minute.retryAfter, 'slow_down');
         next();
-    }
+    };
 
     app.options('/api/chat', corsCheck);
     // Auth runs before the body parser so strangers cannot make us parse large uploads.
-    app.post('/api/chat', corsCheck, requireUser, express.json({ limit: '3mb' }), async (req, res) => {
+    app.post('/api/chat', corsCheck, requireUser(perUser), express.json({ limit: '3mb' }), async (req, res) => {
         let conversation;
         try {
             conversation = buildConversation(req.body);
@@ -136,6 +143,28 @@ function createApp({ env = process.env, verifyToken, fetchImpl, log = console } 
             res.end();
         });
         body.pipe(res);
+    });
+
+    app.options('/api/transcribe', corsCheck);
+    app.post('/api/transcribe', corsCheck, requireUser(voiceMinute), express.raw({ type: () => true, limit: '2mb' }), async (req, res) => {
+        const contentType = req.headers['content-type'];
+        if (!extensionFor(contentType) || !Buffer.isBuffer(req.body) || !req.body.length) {
+            return res.status(400).json({ error: 'No recording', code: 'bad_audio' });
+        }
+        if (!env.GROQ_API_KEY) return res.status(500).json({ error: 'Server is missing GROQ_API_KEY' });
+
+        const day = voiceDay(req.uid);
+        if (!day.allowed) return tooMany(res, day.retryAfter, 'daily_limit');
+        if (req.guest) {
+            let allowance = guestVoicePerIp(req.ip || 'unknown');
+            if (allowance.allowed) allowance = guestVoiceTotal('all');
+            if (!allowance.allowed) return tooMany(res, allowance.retryAfter, 'guest_limit');
+        }
+
+        const result = await transcribe({ env, audio: req.body, contentType, fetchImpl, log });
+        if (result.ok) return res.json({ text: result.text });
+        if (result.status === 429) return tooMany(res, result.retryAfter, 'quota');
+        return res.status(502).json({ error: 'Upstream AI error', code: 'upstream' });
     });
 
     // Same-origin API address when this server also hosts the website.

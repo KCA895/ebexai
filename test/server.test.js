@@ -247,3 +247,62 @@ test('voice chat stops and reports a blocked microphone', async () => {
     assert.ok(log.includes('error not-allowed'));
     assert.strictEqual(log.filter((l) => l === 'listen').length, 1);
 });
+
+const record = (base, { token = 'good', type = 'audio/webm;codecs=opus', body = 'fake-audio' } = {}) => fetch(`${base}/api/transcribe`, {
+    method: 'POST',
+    headers: { 'Content-Type': type, ...(token && { Authorization: `Bearer ${token}` }) },
+    body
+});
+
+test('a voice recording is turned into text', async () => {
+    let sent;
+    const fetchImpl = async (url, options) => {
+        sent = { url, model: options.body.get('model'), language: options.body.get('language'), name: options.body.get('file').name };
+        return Response.json({ text: ' halo ebex ' });
+    };
+    await withServer({ fetchImpl }, async (base) => {
+        const res = await record(base);
+        assert.strictEqual(res.status, 200);
+        assert.deepStrictEqual(await res.json(), { text: 'halo ebex' });
+    });
+    assert.match(sent.url, /audio\/transcriptions$/);
+    assert.deepStrictEqual([sent.model, sent.language, sent.name], ['whisper-large-v3-turbo', 'id', 'suara.webm']);
+});
+
+test('recordings need a login and an audio type', async () => {
+    let calls = 0;
+    await withServer({ fetchImpl: async () => { calls++; return Response.json({ text: 'x' }); } }, async (base) => {
+        assert.strictEqual((await record(base, { token: null })).status, 401);
+        assert.strictEqual((await record(base, { type: 'text/plain' })).status, 400);
+        assert.strictEqual((await record(base, { body: '' })).status, 400);
+    });
+    assert.strictEqual(calls, 0);
+});
+
+test('guests share a daily limit on recordings', async () => {
+    const options = { env: { ...env, GUEST_DAILY_VOICE_TOTAL: '2' }, fetchImpl: async () => Response.json({ text: 'x' }) };
+    await withServer(options, async (base) => {
+        assert.strictEqual((await record(base, { token: 'guest-1' })).status, 200);
+        assert.strictEqual((await record(base, { token: 'guest-2' })).status, 200);
+        assert.strictEqual((await record(base, { token: 'guest-3' })).status, 429);
+        assert.strictEqual((await record(base)).status, 200);
+    });
+});
+
+test('the recorder stops after a pause, or gives up when nobody speaks', async () => {
+    const { createSilenceDetector } = await import('../voice.js');
+    const run = (levels) => {
+        const hear = createSilenceDetector();
+        for (let i = 0; i < levels.length; i++) {
+            const verdict = hear(levels[i], (i + 1) * 100);
+            if (verdict) return [verdict, i + 1];
+        }
+        return null;
+    };
+    const quiet = (n) => Array(n).fill(0.004);
+    const talk = (n) => Array(n).fill(0).map((_, i) => (i % 5 ? 0.09 : 0.006));   // speech has small gaps
+    assert.strictEqual(run([...quiet(10), ...talk(30)]), null, 'must not cut someone off mid-sentence');
+    assert.deepStrictEqual(run([...quiet(10), ...talk(20), ...quiet(30)])[0], 'stop');
+    assert.deepStrictEqual(run(quiet(100)), ['empty', 70]);
+    assert.deepStrictEqual(run(talk(400)), ['stop', 300]);
+});

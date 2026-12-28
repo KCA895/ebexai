@@ -9,7 +9,7 @@ import { initChatManager, createNewChat as createChat, loadAllChats, switchChat,
 import { renderMarkdown, escapeHtml, formatTranscript } from './markdown.js?v=20261227b';
 import { createSSEParser } from './sse.js';
 import { collectUserData } from './tracking.js';
-import { canSpeak, canListen, speak, stopSpeaking, listen, createVoiceChat, primeSpeech } from './voice.js?v=20261228b';
+import { canSpeak, canListen, speak, stopSpeaking, listen, createVoiceChat, primeSpeech, setTranscriber } from './voice.js?v=20261228c';
 import { isInsult } from './toxic.js';
 
 const firebaseConfig = {
@@ -948,12 +948,32 @@ $('chat-input').addEventListener('input', resizeInput);
 
 // ========== VOICE TYPING ==========
 
+const voiceError = (code) => ({
+    'not-allowed': 'Izinkan mikrofon dulu di pengaturan browser.',
+    busy: 'Suara lagi ramai dipakai. Tunggu sebentar, lalu coba lagi.'
+}[code] || 'Suara tidak bisa dibaca. Coba lagi.');
+
+// Used where the browser has no speech recognition of its own
+setTranscriber(async (recording) => {
+    const response = await fetch(`${apiBase}/api/transcribe`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': recording.type || 'audio/webm',
+            Authorization: `Bearer ${await currentUser.getIdToken()}`
+        },
+        body: recording
+    });
+    if (!response.ok) throw Object.assign(new Error('transcribe failed'), { code: response.status === 429 ? 'busy' : 'failed' });
+    return (await response.json()).text;
+});
+
 function stopDictation() {
     dictation?.stop();
 }
 
 window.toggleMic = () => {
-    if (dictation) return stopDictation();
+    // A second tap means "done talking": what was said is still written into the box
+    if (dictation) return dictation.finish();
     voiceChat.stop();
     const input = $('chat-input');
     const button = $('btn-mic');
@@ -970,9 +990,7 @@ window.toggleMic = () => {
                 resizeInput();
             },
             onEnd: () => { dictation = null; show(false); },
-            onError: (code) => alert(code === 'not-allowed'
-                ? 'Izinkan mikrofon dulu di pengaturan browser.'
-                : 'Suara tidak bisa dibaca. Coba lagi.')
+            onError: (code) => alert(voiceError(code))
         });
         show(true);
     } catch (error) {
@@ -1004,9 +1022,7 @@ const voiceChat = createVoiceChat({
         status.textContent = state === 'off' ? '' : `${VOICE_STATUS[state]} Tekan untuk berhenti.`;
         $('btn-voice').classList.toggle('is-active', state !== 'off');
     },
-    onError: (code) => alert(code === 'not-allowed'
-        ? 'Izinkan mikrofon dulu di pengaturan browser.'
-        : 'Ngobrol suara tidak bisa jalan di browser ini sekarang.')
+    onError: (code) => alert(voiceError(code))
 });
 
 window.toggleVoiceChat = () => {
