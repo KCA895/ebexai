@@ -1,67 +1,17 @@
-# Firestore Rules Setup
+# Memasang aturan database (Firestore)
 
-## Masalah
-Dashboard admin menunjukkan error: **"Missing or insufficient permissions"**
+Aturan akses ada di file `firestore.rules`. Mengubah file itu tidak otomatis mengubah database, jadi harus dipasang di Firebase Console.
 
-## Solusi
-Anda perlu mengupdate Firestore Security Rules di Firebase Console.
+1. Buka https://console.firebase.google.com/ dan pilih project `ebex-7fc7b`.
+2. Buka **Firestore Database**, lalu tab **Rules**.
+3. Salin seluruh isi `firestore.rules` dan tempel di editor.
+4. Tekan **Publish**, tunggu beberapa detik.
+5. Buka dashboard admin dan pastikan data tampil.
 
-## Langkah-langkah:
+## Isi aturannya
 
-### 1. Buka Firebase Console
-- Kunjungi: https://console.firebase.google.com/
-- Pilih project: **ebex-7fc7b**
+- Semua akses harus login.
+- Pengguna hanya bisa membaca dan mengubah data serta chat miliknya sendiri.
+- Akun admin, yaitu email yang tertulis di `firestore.rules`, bisa membaca data semua pengguna untuk dashboard.
 
-### 2. Navigasi ke Firestore Rules
-- Di sidebar kiri, klik **Firestore Database**
-- Klik tab **Rules** (di bagian atas)
-
-### 3. Copy Rules dari file `firestore.rules`
-- Buka file `firestore.rules` di project ini
-- Copy semua isinya
-
-### 4. Paste ke Firebase Console
-- Paste rules ke editor di Firebase Console
-- Klik tombol **Publish** (warna biru)
-
-### 5. Tunggu Deploy Selesai
-- Rules akan aktif dalam beberapa detik
-- Reload dashboard untuk test
-
-## Penjelasan Rules
-
-### Admin Access
-- Email `kelvinchristianangelo@gmail.com` punya akses penuh ke semua data
-
-### User Access
-- User hanya bisa read/write data mereka sendiri
-- User bisa create chat baru
-- User bisa delete chat mereka sendiri
-- User bisa read/write messages di chat mereka sendiri
-
-### Security
-- Semua operasi memerlukan authentication
-- User tidak bisa akses data user lain
-- Admin bisa akses semua data untuk monitoring
-
-## Test
-Setelah deploy rules:
-1. Login ke dashboard dengan email admin
-2. Dashboard harus load data tanpa error
-3. User bisa create, delete, update chat mereka sendiri
-
-## Alternative: Testing Mode (NOT RECOMMENDED FOR PRODUCTION)
-Jika ingin test cepat (HANYA UNTUK DEVELOPMENT):
-
-```javascript
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    match /{document=**} {
-      allow read, write: if request.auth != null;
-    }
-  }
-}
-```
-
-⚠️ **WARNING**: Rules ini membuka akses ke semua authenticated users. Jangan pakai di production!
+Kalau muncul "Missing or insufficient permissions", pasang ulang aturan ini. Jangan melonggarkannya supaya semua orang bisa membaca, karena data semua pengguna akan terbuka.

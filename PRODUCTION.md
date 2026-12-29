@@ -1,255 +1,52 @@
-# 🚀 Production Deployment Guide
+# Menayangkan EbexAI
 
-## ✅ API Key Sudah Aman!
+| Bagian | Tempat | Cara memperbarui |
+|---|---|---|
+| Situs `ebex.chat` | GitHub Pages dari branch `main` | `git push` |
+| API `api.ebex.chat` | Docker Compose di server, lewat Cloudflare Tunnel | `deploy/deploy.sh` |
+| Aturan database | Firebase Console | Lihat [FIRESTORE_SETUP.md](FIRESTORE_SETUP.md) |
 
-App sekarang menggunakan **backend proxy** untuk hide API key.
+Jangan menulis alamat server atau kunci apa pun di repo ini. Repo ini publik.
 
----
-
-## 🏃 Quick Start (Production Mode)
-
-### Option 1: Automatic (Recommended)
-```bash
-./start.sh
-```
-
-### Option 2: Manual
-```bash
-# Terminal 1: Start backend
-npm install
-npm start
-
-# Terminal 2: Start frontend
-python3 -m http.server 3000
-```
-
----
-
-## 📋 Pre-requisites
-
-1. **Node.js installed** (v14+)
-   ```bash
-   node --version
-   ```
-
-2. **`.env` file exists** with API key:
-   ```env
-   GROQ_API_KEY=your_groq_api_key_here
-   PORT=3001
-   ```
-
-3. **Dependencies installed:**
-   ```bash
-   npm install
-   ```
-
----
-
-## 🔒 Security Checklist
-
-### ✅ Done:
-- [x] API key moved to `.env` file
-- [x] `.env` added to `.gitignore`
-- [x] Frontend uses proxy endpoint
-- [x] No hardcoded API keys in frontend
-- [x] Backend validates requests
-
-### ⚠️ Before Production:
-- [ ] Change `localhost` URLs to production URLs
-- [ ] Enable CORS only for your domain
-- [ ] Add rate limiting
-- [ ] Use HTTPS (not HTTP)
-- [ ] Set proper Firestore security rules
-- [ ] Enable Firebase App Check
-
----
-
-## 🌐 Deploy to Production
-
-### Option 1: Vercel (Recommended)
-
-**Frontend (Static):**
-```bash
-vercel --prod
-```
-
-**Backend (Serverless):**
-1. Create `vercel.json`:
-```json
-{
-  "builds": [
-    { "src": "server.js", "use": "@vercel/node" }
-  ],
-  "routes": [
-    { "src": "/api/chat", "dest": "/server.js" }
-  ],
-  "env": {
-    "GROQ_API_KEY": "@groq-api-key"
-  }
-}
-```
-
-2. Set environment variable:
-```bash
-vercel env add GROQ_API_KEY
-```
-
-3. Deploy:
-```bash
-vercel --prod
-```
-
----
-
-### Option 2: Firebase Hosting + Cloud Functions
-
-**Frontend:**
-```bash
-firebase init hosting
-firebase deploy --only hosting
-```
-
-**Backend (Cloud Function):**
-```bash
-firebase init functions
-# Move server.js logic to functions/index.js
-firebase deploy --only functions
-```
-
----
-
-### Option 3: VPS (DigitalOcean, AWS, etc.)
+## 1. Situs
 
 ```bash
-# Install PM2 for process management
-npm install -g pm2
-
-# Start backend with PM2
-pm2 start server.js --name ebexai-backend
-
-# Start frontend with PM2
-pm2 start "python3 -m http.server 3000" --name ebexai-frontend
-
-# Save PM2 config
-pm2 save
-
-# Auto-start on reboot
-pm2 startup
+npm test
+git push origin main
 ```
 
----
+GitHub Pages butuh sekitar satu sampai beberapa menit untuk menerbitkan.
 
-## 🔧 Configuration
+### Cache Cloudflare
 
-### Update API URLs for Production
+Cloudflare menyimpan file `.js` dan `.css`, termasuk hasil "tidak ditemukan", selama 4 jam per alamat.
 
-In `app.js`, change:
-```javascript
-// From:
-const API_PROXY_URL = 'http://localhost:3001/api/chat';
+- Kalau `app.js`, `styles.css`, atau file yang diimpor berubah, ganti tanda `?v=` di `index.html` dan `app.js`, lalu naikkan nama `CACHE` di `sw.js`.
+- **Jangan membuka alamat `?v=` yang baru sebelum GitHub Pages selesai terbit.** Kalau dibuka terlalu cepat, file lama tersimpan di alamat baru itu selama 4 jam.
+- Untuk mengecek apakah sudah terbit, pakai alamat sekali pakai seperti `https://ebex.chat/app.js?probe=12345` dan bandingkan isinya dengan file lokal.
 
-// To:
-const API_PROXY_URL = 'https://your-domain.com/api/chat';
-```
+## 2. API
 
-In `server.js`, add CORS:
-```javascript
-const cors = require('cors');
-app.use(cors({
-    origin: 'https://your-domain.com'
-}));
-```
+Perubahan harus sudah di-commit, karena skrip mengirim isi commit terakhir.
 
----
-
-## 📊 Monitoring
-
-### Check Backend Status
 ```bash
-curl http://localhost:3001/api/chat -X POST \
-  -H "Content-Type: application/json" \
-  -d '{"messages":[{"role":"user","content":"test"}]}'
+EBEX_VPS=user@alamat-server bash deploy/deploy.sh
+curl https://api.ebex.chat/api/health      # {"ok":true}
 ```
 
-### Check Logs
-```bash
-# PM2 logs
-pm2 logs ebexai-backend
+Hanya untuk pemasangan pertama, di server harus sudah ada `~/ebexai/.env` berisi `GROQ_API_KEY`, dan folder `~/ebexai/tunnel/` berisi konfigurasi Cloudflare Tunnel.
 
-# Or direct logs
-tail -f server.log
-```
+## Pengaturan lewat `.env` server
 
----
+Semuanya boleh dikosongkan kecuali `GROQ_API_KEY`.
 
-## 🛡️ Security Best Practices
+| Nama | Gunanya |
+|---|---|
+| `GROQ_MODELS` | Daftar model chat, dipisah koma |
+| `GROQ_VISION_MODEL` | Model untuk foto |
+| `GROQ_TRANSCRIBE_MODEL` | Model untuk suara ke teks |
+| `ALLOWED_ORIGINS` | Alamat situs yang boleh memanggil API |
+| `RATE_PER_IP`, `RATE_PER_USER`, `DAILY_PER_USER` | Batas pesan |
+| `GUEST_DAILY_PER_IP`, `GUEST_DAILY_TOTAL` | Batas pesan tamu |
 
-1. **Environment Variables:**
-   - Never commit `.env` to git
-   - Use platform-specific secrets (Vercel Secrets, Firebase Config)
-
-2. **Rate Limiting:**
-   ```javascript
-   const rateLimit = require('express-rate-limit');
-
-   const limiter = rateLimit({
-       windowMs: 15 * 60 * 1000, // 15 minutes
-       max: 100 // limit each IP to 100 requests per windowMs
-   });
-
-   app.use('/api/', limiter);
-   ```
-
-3. **HTTPS Only:**
-   - Use Let's Encrypt SSL
-   - Redirect HTTP to HTTPS
-
-4. **CORS Configuration:**
-   - Only allow your domain
-   - No wildcard `*` in production
-
----
-
-## 🐛 Troubleshooting
-
-### Backend not starting
-```bash
-# Check if port 3001 is in use
-lsof -ti:3001
-
-# Kill process if needed
-kill -9 $(lsof -ti:3001)
-```
-
-### Frontend can't connect to backend
-- Check CORS settings
-- Check API_PROXY_URL is correct
-- Check backend is running
-- Check browser console for errors
-
-### API key not working
-- Check `.env` file exists
-- Check GROQ_API_KEY is correct
-- Restart backend after changing `.env`
-
----
-
-## 📱 Access URLs
-
-| Service | Development | Production |
-|---------|-------------|------------|
-| Frontend | http://localhost:3000 | https://your-domain.com |
-| Backend | http://localhost:3001 | https://api.your-domain.com |
-| Dashboard | http://localhost:3000/dashboard.html | https://your-domain.com/dashboard.html |
-
----
-
-## 🎉 Success!
-
-App is now production-ready with:
-- ✅ Secure API key management
-- ✅ Backend proxy
-- ✅ No exposed secrets
-- ✅ Ready for deployment
-
-**Next:** Deploy to your chosen platform!
+Batas pencarian dan suara punya nama serupa, lihat bagian awal `createApp` di `server.js`. Hitungan batas disimpan di memori, jadi mulai dari nol lagi setiap server dinyalakan ulang.

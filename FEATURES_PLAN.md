@@ -1,7 +1,8 @@
 # EbexAI — Rencana Fitur (belum diimplementasi)
 
-Status: **PLAN ONLY**. Dibuat 2026-08-10 atas permintaan Kelvin. Implementasi
-menyusul saat diminta. Prinsip: semua gratis, tanpa dependency berat, tanpa bug,
+Status: **ARSIP**, jangan dipakai sebagai acuan. Rencana ini dibuat 2026-08-10 atas
+permintaan Kelvin dan sebagian besar sudah dikerjakan. Tema dan model yang disebut di
+bawah sudah diganti; keadaan sekarang ada di `README.md`. Prinsip: semua gratis, tanpa dependency berat, tanpa bug,
 kompatibel semua device, konsisten dengan tema neumorphism "Warm Soft-UI".
 
 Konteks penting: filter toxic hanya memeriksa INPUT user, TIDAK memfilter output
