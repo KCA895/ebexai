@@ -2,7 +2,7 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js';
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, signInWithPopup, GoogleAuthProvider, signInAnonymously, onAuthStateChanged, signOut, linkWithPopup, signInWithCredential } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js';
 import { getFirestore, collection, addDoc, query, where, getDocs, updateDoc, deleteDoc, doc, getDoc, setDoc, serverTimestamp, orderBy } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js';
-import { readDocument } from './documents.js?v=20261229a';
+import { readDocument } from './documents.js?v=20261229b';
 import { getAnalytics } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-analytics.js';
 import { initializeAppCheck, ReCaptchaV3Provider } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-app-check.js';
 
@@ -10,7 +10,7 @@ import { initChatManager, createNewChat as createChat, loadAllChats, switchChat,
 import { renderMarkdown, escapeHtml, formatTranscript } from './markdown.js?v=20261227b';
 import { createSSEParser } from './sse.js';
 import { collectUserData } from './tracking.js';
-import { canSpeak, canListen, speak, stopSpeaking, listen, createVoiceChat, primeSpeech, setTranscriber } from './voice.js?v=20261229a';
+import { canSpeak, canListen, speak, stopSpeaking, listen, createVoiceChat, primeSpeech, setTranscriber } from './voice.js?v=20261229b';
 import { isInsult } from './toxic.js';
 
 const firebaseConfig = {
