@@ -1,5 +1,5 @@
 // Keeps the page shell available offline. Network first, so updates show at once.
-const CACHE = 'ebex-shell-v6';
+const CACHE = 'ebex-shell-v7';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'chat-manager.js', 'markdown.js', 'sse.js', 'voice.js', 'documents.js', 'toxic.js', 'privacy.html',
     'tracking.js', 'IMG_20241005_231150.jpg', 'icons/icon-192.png'];
 

@@ -808,6 +808,8 @@ window.copyMessage = async (button) => {
 };
 
 const SUGGESTIONS = [
+    'Ceritain soal Kapin',
+    'Main tebak Pokemon yuk',
     'Ide makan malam yang gampang',
     'Jelasin inflasi pakai bahasa santai',
     'Bikinin caption Instagram yang lucu',
@@ -1237,8 +1239,17 @@ window.wakePet = (pet) => {
         'hoaaam~ ada apa?',
         'lima menit lagi napa',
         'gw lagi enak-enak tidur woy',
-        'zzz— eh, colek-colek mulu'
+        'zzz— eh, colek-colek mulu',
+        'mmm... Kapin, jangan pergi dulu',
+        'tadi gw mimpi main Pokemon bareng Kapin',
+        'Snorlax aja boleh tidur, masa gw engga',
+        'lagi mimpi jalan-jalan sama Kapin nih'
     ];
+    const hour = new Date().getHours();
+    if (hour >= 19 || hour < 5) phrases.push('udah malem... gw kangen Kapin');
+    else if (hour < 11) phrases.push('masih pagi banget, sumpah');
+    else if (hour < 15) phrases.push('bangunin gw kalo udah ada mie goreng');
+    else phrases.push('sore gini enaknya jalan-jalan sama Kapin');
     const caption = pet.closest('.welcome-message')?.querySelector('h3');
     pet.classList.remove('awake');
     void pet.offsetWidth;   // restart the animation on repeated taps

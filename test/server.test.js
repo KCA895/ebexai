@@ -3,7 +3,7 @@ const assert = require('node:assert');
 const { generateKeyPair, SignJWT } = require('jose');
 const { createApp } = require('../server');
 const { createVerifier } = require('../lib/auth');
-const { buildConversation } = require('../lib/chat');
+const { buildConversation, togetherSince } = require('../lib/chat');
 
 const silent = { error() {} };
 const env = { GROQ_API_KEY: 'test-key' };
@@ -384,7 +384,8 @@ test('a document travels with the question, cut to what the free model can hold'
 test('what the user wrote about themselves reaches the model, within a limit', () => {
     const system = buildConversation({ ...hello, about: `Nama gw Budi. ${'k'.repeat(900)}` }).messages[0].content;
     assert.ok(system.includes('Nama gw Budi.'));
-    assert.ok(system.match(/k/g).length < 600);
+    const kept = 500 - 'Nama gw Budi. '.length;
+    assert.ok(system.includes('k'.repeat(kept)) && !system.includes('k'.repeat(kept + 1)), 'cut at 500 characters');
     assert.ok(!buildConversation({ ...hello, about: { evil: 1 } }).messages[0].content.includes('evil'));
 });
 
@@ -451,6 +452,42 @@ test('the coming days are spelled out so the model does not count them itself', 
     const system = buildConversation(hello, new Date('2026-12-29T03:00:00Z')).messages[0].content;
     assert.ok(system.includes('Jumat 1 Januari 2027'), system.slice(-600));
     assert.ok(system.includes('Selasa 5 Januari 2027'));
+});
+
+test('the character knows who made it and who it loves, in both styles', () => {
+    for (const style of [undefined, 'serius']) {
+        const system = buildConversation({ ...hello, style }).messages[0].content;
+        for (const fact of ['Kelvin Christian Angelo', 'Kapin itu pacar lu', 'Pokemon', 'jalan-jalan', 'gak kenal']) {
+            assert.ok(system.includes(fact), `${style || 'santai'}: ${fact}`);
+        }
+    }
+});
+
+test('the mood follows the Jakarta clock, and serious mode has none', () => {
+    const at = (hour, style) => buildConversation({ ...hello, style }, new Date(`2026-12-30T${hour}:30:00+07:00`)).messages[0].content;
+    for (const [hour, mood] of [['02', 'tengah malam'], ['07', 'susah bangun'], ['12', 'laper'], ['16', 'pengen jalan-jalan'], ['21', 'kangen Kapin']]) {
+        assert.ok(at(hour).includes(`Suasana lu sekarang: ${mood.startsWith('tengah') ? mood : ''}`) && at(hour).includes(mood), `${hour}: ${mood}`);
+    }
+    assert.ok(!at('21', 'serius').includes('Suasana lu sekarang'));
+});
+
+test('the character has favourites, a guessing game, and never makes up the anniversary', () => {
+    const system = buildConversation(hello).messages[0].content;
+    for (const fact of ['Snorlax', 'mie goreng', 'tebak Pokemon', 'bilang lupa tanggalnya']) assert.ok(system.includes(fact), fact);
+    const now = new Date('2026-12-30T12:00:00+07:00');
+    assert.match(togetherSince('2026-12-20', now), /Minggu 20 Desember 2026.*10 hari/);
+    for (const none of ['', 'kapan-kapan', '2027-01-05']) assert.strictEqual(togetherSince(none, now), '');
+});
+
+test('the guessing game hands the model checked clues, only while it is being played', () => {
+    const system = (...contents) => buildConversation({
+        messages: contents.map((content, i) => ({ role: i % 2 ? 'assistant' : 'user', content }))
+    }).messages[0].content;
+    assert.ok(!system('halo').includes('Pikachu'));
+    for (const talk of [['main tebak pokemon yuk'], ['main tebak Pokémon'], ['tebak pokemon', 'nih petunjuknya', 'gengar?']]) {
+        const prompt = system(...talk);
+        for (const name of ['Pikachu', 'Gengar', 'Onix']) assert.ok(prompt.includes(`${name}: tipe`), name);
+    }
 });
 
 test('serious answers can be asked for, and only that exact setting does it', () => {
