@@ -2,7 +2,7 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js';
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, signInWithPopup, GoogleAuthProvider, signInAnonymously, onAuthStateChanged, signOut, linkWithPopup, signInWithCredential } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js';
 import { getFirestore, collection, addDoc, query, where, getDocs, updateDoc, deleteDoc, doc, getDoc, setDoc, serverTimestamp, orderBy } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js';
-import { readDocument } from './documents.js?v=20261229b';
+import { readDocument, pickParts, MAX_DOC_CHARS } from './documents.js?v=20261229c';
 import { getAnalytics } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-analytics.js';
 import { initializeAppCheck, ReCaptchaV3Provider } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-app-check.js';
 
@@ -66,6 +66,7 @@ let preparing = false;     // a message is being taken from the input box
 const chatDocuments = new Map();   // chat id ('' before the first chat) -> attached document
 let searchOn = false;      // the next question also searches the web
 let about = '';            // what the user told EBEX about themselves
+let serious = false;       // answers without the lazy complaints
 
 const $ = (id) => document.getElementById(id);
 const storage = {
@@ -229,7 +230,7 @@ onAuthStateChanged(auth, async (user) => {
     userDataCollected = false;
     pendingImage = lastImage = null;
     showImagePreview();
-    chatDocuments.clear();
+    restoreDocuments(user);
     showDocument();
     setSearch(false);
     closeAbout();
@@ -574,6 +575,17 @@ function errorText(status, info) {
 }
 
 // Returns true when a reply (complete or stopped half-way) was received.
+// A long document is sent only in the parts that fit what is being asked.
+function documentFor(file, history) {
+    const [question = '', previous = ''] = history.filter((turn) => turn.role === 'user').reverse()
+        .map((turn) => turn.content.replace(/^\[dokumen: [^\]]*\] /, ''));
+    return {
+        name: file.name,
+        text: pickParts(file.text, question, previous),
+        partial: file.text.length > MAX_DOC_CHARS
+    };
+}
+
 async function streamReply(chatId, image, previousSave, recall = false, search = false) {
     const controller = new AbortController();
     activeRequest = controller;
@@ -612,7 +624,8 @@ async function streamReply(chatId, image, previousSave, recall = false, search =
                 messages: history,
                 ...(image && { image, recall }),
                 ...(search && { search }),
-                ...(file && { document: { name: file.name, text: file.text } }),
+                ...(file && { document: documentFor(file, history) }),
+                ...(serious && { style: 'serius' }),
                 ...(about && { about })
             }),
             signal: controller.signal
@@ -951,19 +964,41 @@ window.removeImage = () => {
 
 // ========== DOCUMENTS, WEB SEARCH, ABOUT ME ==========
 
+// Attached documents survive a reload of this tab, for the same account only.
+const DOCS_KEY = 'ebex_docs';
+function keepDocuments() {
+    try {
+        sessionStorage.setItem(DOCS_KEY, JSON.stringify({ uid: currentUser?.uid, docs: [...chatDocuments] }));
+    } catch {
+        // Too big or blocked: they then last only until the page is closed.
+        try { sessionStorage.removeItem(DOCS_KEY); } catch { /* storage is off */ }
+    }
+}
+function restoreDocuments(user) {
+    chatDocuments.clear();
+    try {
+        const kept = JSON.parse(sessionStorage.getItem(DOCS_KEY));
+        if (user && kept?.uid === user.uid) kept.docs.forEach(([id, file]) => chatDocuments.set(id, file));
+    } catch (error) {
+        console.warn('Could not restore the documents', error);
+    }
+}
+
 const DOCUMENT_ERRORS = {
-    type: 'Berkas ini belum bisa dibaca. Kirim foto, PDF, atau teks (txt, md, csv, kode).',
+    type: 'Berkas ini belum bisa dibaca. Kirim foto, PDF, Word (.docx), atau teks (txt, md, csv, kode).',
     size: 'Berkasnya terlalu besar (maksimal 10 MB).',
     empty: 'Tidak ada tulisan yang bisa dibaca. Kalau ini PDF hasil pindai, kirim foto halamannya.'
 };
 
 function showDocument(chatId = getCurrentChatId()) {
+    keepDocuments();   // every change to the documents ends up here
     const file = chatDocuments.get(chatId || '') || chatDocuments.get('');
     const chip = $('doc-chip');
     chip.hidden = !file;
     if (!file) return;
     $('doc-name').textContent = file.name;
-    $('doc-note').textContent = file.truncated ? 'hanya bagian awal yang dibaca'
+    $('doc-note').textContent = file.truncated ? 'terpotong'
+        : file.text.length > MAX_DOC_CHARS ? 'per bagian'
         : file.announced ? 'masih dibaca' : 'siap ditanya';
 }
 
@@ -1012,10 +1047,13 @@ window.toggleSearch = () => {
 // Kept with the account, so it follows the user to another device.
 async function loadAbout(user) {
     about = '';
+    serious = false;
     if (!user) return;
     try {
         const data = (await getDoc(doc(db, 'users', user.uid))).data();
-        if (currentUser?.uid === user.uid && typeof data?.about === 'string') about = data.about;
+        if (currentUser?.uid !== user.uid) return;
+        if (typeof data?.about === 'string') about = data.about;
+        serious = data?.style === 'serius';
     } catch (error) {
         console.warn('Could not load the profile note', error);
     }
@@ -1027,6 +1065,7 @@ function closeAbout() {
 window.closeAbout = closeAbout;
 window.openAbout = () => {
     $('about-text').value = about;
+    $('about-serious').checked = serious;
     $('about-box').hidden = false;
     if (window.innerWidth <= 1024) $('chat-sidebar').classList.add('collapsed');
     $('about-text').focus();
@@ -1035,8 +1074,9 @@ window.saveAbout = async () => {
     const text = $('about-text').value.trim().slice(0, 500);
     closeAbout();
     about = text;
+    serious = $('about-serious').checked;
     try {
-        await setDoc(doc(db, 'users', currentUser.uid), { about: text }, { merge: true });
+        await setDoc(doc(db, 'users', currentUser.uid), { about: text, style: serious ? 'serius' : '' }, { merge: true });
     } catch (error) {
         console.warn('Could not save the profile note', error);
         alert('Tidak tersimpan. Catatan ini hanya dipakai sampai halaman ditutup.');

@@ -25,7 +25,7 @@
             window.dispatchEvent(new Event('ebex-installable'));
         });
     </script>
-    <link rel="stylesheet" href="styles.css?v=20261229b">
+    <link rel="stylesheet" href="styles.css?v=20261229c">
     <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
     <link rel="preconnect" href="https://api.ebex.chat" crossorigin>
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -211,7 +211,7 @@
                     <button type="button" onclick="removeDocument()" aria-label="Lepas dokumen">&times;</button>
                 </div>
                 <div class="input-wrapper">
-                    <input type="file" id="image-input" accept="image/*,application/pdf,text/*,.pdf,.txt,.md,.csv,.json,.js,.ts,.py,.java,.html,.css" hidden />
+                    <input type="file" id="image-input" accept="image/*,application/pdf,text/*,.pdf,.docx,.txt,.md,.csv,.json,.js,.ts,.py,.java,.html,.css" hidden />
                     <button type="button" onclick="pickImage()" class="btn-attach" title="Lampirkan foto atau dokumen" aria-label="Lampirkan foto atau dokumen">
                         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 11-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l9-9a3.7 3.7 0 0 1 5.2 5.2l-9 9a1.8 1.8 0 0 1-2.6-2.6L15.5 6"/></svg>
                     </button>
@@ -252,6 +252,7 @@
     <div id="about-box" class="cookie-bar about-box" role="dialog" aria-label="Tentang saya" hidden>
         <label for="about-text">Tentang saya. EBEX akan mengingatnya di setiap chat.</label>
         <textarea id="about-text" rows="4" maxlength="500" placeholder="Contoh: nama gw Budi, kuliah desain, suka jawaban yang pendek."></textarea>
+        <label class="about-check"><input type="checkbox" id="about-serious"> Jawab serius, tanpa ngeluh (buat tugas atau kerja)</label>
         <div class="cookie-actions">
             <button type="button" class="btn-secondary" onclick="closeAbout()">Batal</button>
             <button type="button" class="btn-primary" onclick="saveAbout()">Simpan</button>
@@ -267,6 +268,6 @@
 
     <!-- Firebase SDKs -->
     <script src="config.js?v=20261229b"></script>
-    <script type="module" src="app.js?v=20261229b"></script>
+    <script type="module" src="app.js?v=20261229c"></script>
 </body>
 </html>

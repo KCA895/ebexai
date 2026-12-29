@@ -388,12 +388,84 @@ test('what the user wrote about themselves reaches the model, within a limit', (
     assert.ok(!buildConversation({ ...hello, about: { evil: 1 } }).messages[0].content.includes('evil'));
 });
 
-test('reads text files for the model and says when only the start fits', async () => {
-    const { readDocument, MAX_DOC_CHARS } = await import('../documents.js');
+// The smallest zip a Word file can be: one deflated entry and its directory.
+function docx(xml, entry = 'word/document.xml') {
+    const zlib = require('node:zlib');
+    const name = Buffer.from(entry);
+    const data = zlib.deflateRawSync(Buffer.from(xml));
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(8, 8);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt16LE(name.length, 26);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(8, 10);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt16LE(name.length, 28);
+    const end = Buffer.alloc(22);
+    end.writeUInt32LE(0x06054b50, 0);
+    end.writeUInt16LE(1, 10);
+    end.writeUInt32LE(central.length + name.length, 12);
+    end.writeUInt32LE(local.length + name.length + data.length, 16);
+    return Buffer.concat([local, name, data, central, name, end]);
+}
+
+test('reads the words of a Word file', async () => {
+    const { readDocument } = await import('../documents.js');
+    const xml = '<w:document><w:body><w:p><w:r><w:t>Laporan</w:t></w:r><w:r><w:t xml:space="preserve"> akhir</w:t></w:r></w:p>'
+        + '<w:p><w:r><w:t>A &amp; B &lt;3 &#233;</w:t><w:tab/><w:t>C</w:t></w:r></w:p></w:body></w:document>';
+    const read = await readDocument(new File([docx(xml)], 'tugas.docx'));
+    assert.strictEqual(read.text, 'Laporan akhir\nA & B <3 é\tC');
+    await assert.rejects(readDocument(new File([docx(xml, 'xl/workbook.xml')], 'bukan.docx')), { code: 'type' });
+});
+
+test('picks the parts of a long document that the question is about', async () => {
+    const { pickParts, MAX_DOC_CHARS } = await import('../documents.js');
+    const filler = (word) => Array.from({ length: 120 }, (_, i) => `${word} biasa nomor ${i} tidak penting sama sekali.`).join('\n');
+    const text = ['PEMBUKAAN LAPORAN', filler('awal'), filler('tengah'), 'Password gudang adalah nanas42.',
+        filler('lanjut'), filler('akhir'), 'PENUTUP LAPORAN'].join('\n\n');
+    assert.ok(text.length > 2 * MAX_DOC_CHARS);
+    const found = pickParts(text, 'apa password gudangnya?');
+    assert.ok(found.length <= MAX_DOC_CHARS);
+    assert.ok(found.includes('nanas42') && found.includes('PEMBUKAAN'));
+    const summary = pickParts(text, 'ringkas dokumen ini');
+    assert.ok(summary.length <= MAX_DOC_CHARS);
+    assert.ok(summary.includes('PEMBUKAAN') && summary.includes('PENUTUP'), 'a summary looks at the whole length');
+    assert.strictEqual(pickParts('pendek saja', 'apa?'), 'pendek saja');
+    const afterSummary = pickParts(text, 'apa password gudangnya?', 'ringkas dokumen ini');
+    assert.ok(afterSummary.length <= MAX_DOC_CHARS && afterSummary.includes('nanas42'),
+        'an earlier request for a summary must not drown the new question');
+    const followUp = pickParts(text, 'jelaskan lebih detail', 'apa password gudangnya?');
+    assert.ok(followUp.length <= MAX_DOC_CHARS && followUp.includes('nanas42'), 'a follow-up stays at the same place');
+});
+
+test('the model is told it only sees parts of a long document', () => {
+    const messages = [{ role: 'user', content: 'apa isinya?' }];
+    const header = (partial) => buildConversation({ messages, document: { name: 'a', text: 'b', partial } }).messages.at(-1).content;
+    assert.ok(header(true).includes('potongan'));
+    assert.ok(!header(false).includes('potongan'));
+});
+
+test('the coming days are spelled out so the model does not count them itself', () => {
+    const system = buildConversation(hello, new Date('2026-12-29T03:00:00Z')).messages[0].content;
+    assert.ok(system.includes('Jumat 1 Januari 2027'), system.slice(-600));
+    assert.ok(system.includes('Selasa 5 Januari 2027'));
+});
+
+test('serious answers can be asked for, and only that exact setting does it', () => {
+    const system = (style) => buildConversation({ ...hello, style }).messages[0].content;
+    assert.ok(system('serius').includes('mode serius'));
+    assert.ok(!system('serius').includes('Kalimat pertama selalu keluhan'));
+    for (const other of [undefined, 'santai', { x: 1 }]) assert.ok(system(other).includes('Kalimat pertama selalu keluhan'));
+});
+
+test('reads text files for the model and says when a file is too long', async () => {
+    const { readDocument, MAX_STORED_CHARS } = await import('../documents.js');
     const small = await readDocument(new File(['halo\n\n\n\ndunia'], 'catatan.txt', { type: 'text/plain' }));
     assert.deepStrictEqual(small, { name: 'catatan.txt', text: 'halo\n\ndunia', truncated: false });
-    const big = await readDocument(new File(['a'.repeat(9000)], 'data.csv'));
-    assert.strictEqual(big.text.length, MAX_DOC_CHARS);
+    const big = await readDocument(new File(['a'.repeat(MAX_STORED_CHARS + 5)], 'data.csv'));
+    assert.strictEqual(big.text.length, MAX_STORED_CHARS);
     assert.strictEqual(big.truncated, true);
     await assert.rejects(readDocument(new File(['x'], 'foto.docx')), { code: 'type' });
     await assert.rejects(readDocument(new File(['   '], 'kosong.md')), { code: 'empty' });

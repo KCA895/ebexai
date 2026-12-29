@@ -143,7 +143,7 @@ function createApp({ env = process.env, verifyToken, fetchImpl, log = console } 
         if (!result.ok && conversation.vision && req.body.recall === true && !abort.signal.aborted) {
             result = await openStream({
                 targets: buildTargets(env),
-                messages: buildConversation({ messages: req.body.messages, about: req.body.about }).messages,
+                messages: buildConversation({ messages: req.body.messages, about: req.body.about, style: req.body.style }).messages,
                 signal: abort.signal, fetchImpl, log
             });
         }
