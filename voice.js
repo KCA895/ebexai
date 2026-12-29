@@ -30,6 +30,8 @@ export function stopSpeaking() {
 // Chrome cuts long utterances off, so the text is read sentence by sentence.
 export function speak(text, onEnd) {
     stopSpeaking();
+    // The list of web pages under an answer is for reading, not for listening.
+    text = text.replace(/\n\s*Sumber:\s*\n[\s\S]*$/, '');
     const parts = text.match(/[^.!?\n]{1,200}[.!?]?/g)?.map((part) => part.trim()).filter(Boolean) || [];
     if (!parts.length) return onEnd();
     const current = { onEnd };

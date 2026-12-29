@@ -306,3 +306,103 @@ test('the recorder stops after a pause, or gives up when nobody speaks', async (
     assert.deepStrictEqual(run(quiet(100)), ['empty', 70]);
     assert.deepStrictEqual(run(talk(400)), ['stop', 300]);
 });
+
+// ===== web search, documents, "about me" =====
+
+const event = (delta) => `data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`;
+// What the browser would read, joined back together
+const answerOf = (text) => text.split('\n').filter((line) => line.startsWith('data: {'))
+    .map((line) => JSON.parse(line.slice(6)).choices[0].delta.content || '').join('');
+
+const searchStream = [
+    event({ role: 'assistant', content: '' }),
+    event({ executed_tools: [{ name: 'browser.search', search_results: { results: [
+        { title: 'Berita [A] *satu*', url: 'https://a.example/x_(1)' }, { title: 'B', url: 'https://b.example/' }] } }] }),
+    event({ executed_tools: [{ name: 'browser.open', output: 'ISI HALAMAN PANJANG', search_results: { results: [
+        { title: 'b.example - viewing lines', url: 'https://b.example/' }] } }] }),
+    event({ content: 'Spanyol juara【1†L0' }),
+    event({ content: '-L7】 tahun ini' }),
+    event({ content: '.' }),
+    'data: [DONE]\n\n'
+].join('');
+
+test('web search passes on only the answer and the pages it read', async () => {
+    let sent;
+    const fetchImpl = async (url, options) => {
+        sent = JSON.parse(options.body);
+        // Network chunks may split a line anywhere
+        const bytes = new TextEncoder().encode(searchStream);
+        return new Response(new ReadableStream({ start(c) {
+            for (let i = 0; i < bytes.length; i += 7) c.enqueue(bytes.slice(i, i + 7));
+            c.close();
+        } }));
+    };
+    await withServer({ fetchImpl }, async (base) => {
+        const messages = [{ role: 'user', content: 'x'.repeat(3000) }, { role: 'assistant', content: 'ya' },
+            { role: 'user', content: 'siapa juara?' }];
+        const res = await ask(base, { messages, search: true });
+        assert.strictEqual(res.status, 200);
+        const text = await res.text();
+        assert.ok(!text.includes('ISI HALAMAN'), 'page contents stay on the server');
+        assert.strictEqual(answerOf(text), 'Spanyol juara tahun ini.\n\nSumber:\n- [B](https://b.example/)');
+    });
+    assert.deepStrictEqual(sent.tools, [{ type: 'browser_search' }]);
+    assert.strictEqual(sent.messages.length, 3, 'the long old message is left out to fit the free limit');
+});
+
+test('search results are listed when no page was opened', () => {
+    const { createAnswerFilter } = require('../lib/search');
+    const filter = createAnswerFilter();
+    const first = searchStream.split('\n\n').slice(0, 2).join('\n\n') + '\n\n';
+    const out = filter.feed(Buffer.from(first + event({ content: 'ok' }))) + filter.end();
+    assert.strictEqual(answerOf(out),
+        'ok\n\nSumber:\n- [Berita A satu](https://a.example/x_%281%29)\n- [B](https://b.example/)');
+});
+
+test('web search has its own daily allowance', async () => {
+    const limits = { ...env, DAILY_SEARCH_PER_USER: '1' };
+    await withServer({ env: limits, fetchImpl: async () => new Response(searchStream) }, async (base) => {
+        await (await ask(base, { ...hello, search: true })).text();
+        const second = await ask(base, { ...hello, search: true });
+        assert.strictEqual(second.status, 429);
+        assert.strictEqual((await second.json()).code, 'search_limit');
+        assert.strictEqual((await ask(base, hello)).status, 200, 'normal chat still works');
+    });
+});
+
+test('a document travels with the question, cut to what the free model can hold', () => {
+    const messages = [{ role: 'user', content: 'y'.repeat(3000) }, { role: 'assistant', content: 'ya' },
+        { role: 'user', content: 'ringkas' }];
+    const built = buildConversation({ messages, document: { name: 'a"\n.pdf', text: 'z'.repeat(9000) } }).messages;
+    const last = built.at(-1).content;
+    assert.ok(last.includes('a .pdf') && last.endsWith('ringkas'));
+    assert.strictEqual(last.match(/z/g).length, 8000);
+    assert.strictEqual(built.length, 3, 'less history next to a document');
+    assert.throws(() => buildConversation({ messages, document: { name: 'a', text: 5 } }), { code: 'bad_document' });
+});
+
+test('what the user wrote about themselves reaches the model, within a limit', () => {
+    const system = buildConversation({ ...hello, about: `Nama gw Budi. ${'k'.repeat(900)}` }).messages[0].content;
+    assert.ok(system.includes('Nama gw Budi.'));
+    assert.ok(system.match(/k/g).length < 600);
+    assert.ok(!buildConversation({ ...hello, about: { evil: 1 } }).messages[0].content.includes('evil'));
+});
+
+test('reads text files for the model and says when only the start fits', async () => {
+    const { readDocument, MAX_DOC_CHARS } = await import('../documents.js');
+    const small = await readDocument(new File(['halo\n\n\n\ndunia'], 'catatan.txt', { type: 'text/plain' }));
+    assert.deepStrictEqual(small, { name: 'catatan.txt', text: 'halo\n\ndunia', truncated: false });
+    const big = await readDocument(new File(['a'.repeat(9000)], 'data.csv'));
+    assert.strictEqual(big.text.length, MAX_DOC_CHARS);
+    assert.strictEqual(big.truncated, true);
+    await assert.rejects(readDocument(new File(['x'], 'foto.docx')), { code: 'type' });
+    await assert.rejects(readDocument(new File(['   '], 'kosong.md')), { code: 'empty' });
+    await assert.rejects(readDocument(new File([new Uint8Array([0, 1, 2, 0])], 'aneh.txt')), { code: 'type' });
+});
+
+test('a search carries little history and insists on looking it up', () => {
+    const messages = Array.from({ length: 9 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `pesan ${i}` }));
+    const built = buildConversation({ messages, search: true }).messages;
+    assert.strictEqual(built.length, 4, 'system, previous question, its answer, the new question');
+    assert.ok(built.at(-1).content.startsWith('pesan 8\n\n(Cari dulu di internet'));
+});

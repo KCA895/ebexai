@@ -25,7 +25,7 @@
             window.dispatchEvent(new Event('ebex-installable'));
         });
     </script>
-    <link rel="stylesheet" href="styles.css?v=20261228c">
+    <link rel="stylesheet" href="styles.css?v=20261229a">
     <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
     <link rel="preconnect" href="https://api.ebex.chat" crossorigin>
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -140,6 +140,7 @@
             <button type="button" id="save-google" class="btn-google save-google" onclick="saveWithGoogle()" hidden>Simpan chat dengan Google</button>
             <div class="sidebar-footer">
                 <button type="button" onclick="openConsent()" class="link-btn">Privasi</button>
+                <button type="button" onclick="openAbout()" class="link-btn">Tentang saya</button>
                 <button onclick="logout()" class="btn-sidebar-action">
                     <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
                         <path d="M7.5 17.5H4.16667C3.72464 17.5 3.30072 17.3244 2.98816 17.0118C2.67559 16.6993 2.5 16.2754 2.5 15.8333V4.16667C2.5 3.72464 2.67559 3.30072 2.98816 2.98816C3.30072 2.67559 3.72464 2.5 4.16667 2.5H7.5M13.3333 14.1667L17.5 10M17.5 10L13.3333 5.83333M17.5 10H7.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
@@ -203,10 +204,16 @@
                     <img id="image-preview-img" alt="Gambar yang akan dikirim" />
                     <button type="button" onclick="removeImage()" aria-label="Hapus gambar">&times;</button>
                 </div>
+                <div id="doc-chip" class="doc-chip" hidden>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v4h4"/></svg>
+                    <span id="doc-name"></span>
+                    <small id="doc-note"></small>
+                    <button type="button" onclick="removeDocument()" aria-label="Lepas dokumen">&times;</button>
+                </div>
                 <div class="input-wrapper">
-                    <input type="file" id="image-input" accept="image/*" hidden />
-                    <button type="button" onclick="pickImage()" class="btn-attach" title="Kirim gambar" aria-label="Kirim gambar">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+                    <input type="file" id="image-input" accept="image/*,application/pdf,text/*,.pdf,.txt,.md,.csv,.json,.js,.ts,.py,.java,.html,.css" hidden />
+                    <button type="button" onclick="pickImage()" class="btn-attach" title="Lampirkan foto atau dokumen" aria-label="Lampirkan foto atau dokumen">
+                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 11-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l9-9a3.7 3.7 0 0 1 5.2 5.2l-9 9a1.8 1.8 0 0 1-2.6-2.6L15.5 6"/></svg>
                     </button>
                     <textarea
                         id="chat-input"
@@ -216,6 +223,9 @@
                         placeholder="Tulis pesan..."
                         onkeydown="handleKeyPress(event)"
                     ></textarea>
+                    <button type="button" id="btn-search" onclick="toggleSearch()" class="btn-mic btn-search" title="Cari di internet" aria-label="Cari di internet" aria-pressed="false">
+                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.7 5.6 3.7 9S14.500 18.400 12 21c-2.500-2.600-3.700-5.600-3.700-9S9.500 5.600 12 3Z"/></svg>
+                    </button>
                     <button type="button" id="btn-mic" onclick="toggleMic()" class="btn-mic" title="Bicara" aria-label="Bicara" hidden>
                         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
                     </button>
@@ -239,7 +249,16 @@
         </div>
     </div>
 
-    <div id="install-help" class="cookie-bar" role="dialog" aria-label="Pasang aplikasi" hidden>
+    <div id="about-box" class="cookie-bar about-box" role="dialog" aria-label="Tentang saya" hidden>
+        <label for="about-text">Tentang saya. EBEX akan mengingatnya di setiap chat.</label>
+        <textarea id="about-text" rows="4" maxlength="500" placeholder="Contoh: nama gw Budi, kuliah desain, suka jawaban yang pendek."></textarea>
+        <div class="cookie-actions">
+            <button type="button" class="btn-secondary" onclick="closeAbout()">Batal</button>
+            <button type="button" class="btn-primary" onclick="saveAbout()">Simpan</button>
+        </div>
+    </div>
+
+    <div id="install-help"class="cookie-bar" role="dialog" aria-label="Pasang aplikasi" hidden>
         <p id="install-steps"></p>
         <div class="cookie-actions">
             <button type="button" class="btn-primary" onclick="closeInstallHelp()">Oke</button>
@@ -247,7 +266,7 @@
     </div>
 
     <!-- Firebase SDKs -->
-    <script src="config.js?v=20261228c"></script>
-    <script type="module" src="app.js?v=20261228c"></script>
+    <script src="config.js?v=20261229a"></script>
+    <script type="module" src="app.js?v=20261229a"></script>
 </body>
 </html>

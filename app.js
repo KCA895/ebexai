@@ -1,7 +1,8 @@
 // Firebase Configuration (public by design; access is controlled by firestore.rules)
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js';
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, signInWithPopup, GoogleAuthProvider, signInAnonymously, onAuthStateChanged, signOut, linkWithPopup, signInWithCredential } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js';
-import { getFirestore, collection, addDoc, query, where, getDocs, updateDoc, deleteDoc, doc, serverTimestamp, orderBy } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js';
+import { getFirestore, collection, addDoc, query, where, getDocs, updateDoc, deleteDoc, doc, getDoc, setDoc, serverTimestamp, orderBy } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js';
+import { readDocument } from './documents.js?v=20261229a';
 import { getAnalytics } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-analytics.js';
 import { initializeAppCheck, ReCaptchaV3Provider } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-app-check.js';
 
@@ -9,7 +10,7 @@ import { initChatManager, createNewChat as createChat, loadAllChats, switchChat,
 import { renderMarkdown, escapeHtml, formatTranscript } from './markdown.js?v=20261227b';
 import { createSSEParser } from './sse.js';
 import { collectUserData } from './tracking.js';
-import { canSpeak, canListen, speak, stopSpeaking, listen, createVoiceChat, primeSpeech, setTranscriber } from './voice.js?v=20261228c';
+import { canSpeak, canListen, speak, stopSpeaking, listen, createVoiceChat, primeSpeech, setTranscriber } from './voice.js?v=20261229a';
 import { isInsult } from './toxic.js';
 
 const firebaseConfig = {
@@ -62,6 +63,9 @@ const IMAGE_FOLLOW_UPS = 2; // how many later questions still carry it
 let loadToken = 0;
 let chatLoading = Promise.resolve();
 let preparing = false;     // a message is being taken from the input box
+const chatDocuments = new Map();   // chat id ('' before the first chat) -> attached document
+let searchOn = false;      // the next question also searches the web
+let about = '';            // what the user told EBEX about themselves
 
 const $ = (id) => document.getElementById(id);
 const storage = {
@@ -225,6 +229,11 @@ onAuthStateChanged(auth, async (user) => {
     userDataCollected = false;
     pendingImage = lastImage = null;
     showImagePreview();
+    chatDocuments.clear();
+    showDocument();
+    setSearch(false);
+    closeAbout();
+    loadAbout(user);
     voiceChat.stop();
     stopSpeaking();
     stopDictation();
@@ -365,7 +374,9 @@ async function takeDraft(preset) {
     await chatReady();
     const input = $('chat-input');
     const image = preset ? null : pendingImage;
-    const message = preset || input.value.trim() || (image ? 'ini gambar apa?' : '');
+    const waiting = chatDocuments.get(getCurrentChatId() || '');
+    const message = preset || input.value.trim()
+        || (image ? 'ini gambar apa?' : waiting && !waiting.announced ? 'ringkas dokumen ini' : '');
     if (!message || !currentUser) return null;
     stopDictation();
 
@@ -378,14 +389,29 @@ async function takeDraft(preset) {
         }
     }
 
+    // A document chosen before the first chat existed belongs to it from now on.
+    if (chatDocuments.has('')) {
+        chatDocuments.set(chatId, chatDocuments.get(''));
+        chatDocuments.delete('');
+    }
+    const search = !preset && !image && searchOn;
     if (!preset) {
         input.value = '';
         resizeInput();
         pendingImage = null;
         showImagePreview();
+        setSearch(false);   // one question per tap: the free searches are few
     }
-    if (image) lastImage = { chatId, data: image, followUps: IMAGE_FOLLOW_UPS };
-    return { chatId, message, image };
+    if (image) {
+        lastImage = { chatId, data: image, followUps: IMAGE_FOLLOW_UPS };
+        chatDocuments.delete(chatId);   // the newest attachment is the one being talked about
+    }
+    // The first question about a document says which one, also after a reload.
+    const file = chatDocuments.get(chatId);
+    const label = file && !file.announced && !search && !preset ? `[dokumen: ${file.name}] ` : '';
+    if (label) file.announced = true;
+    showDocument();
+    return { chatId, message, image, search, label };
 }
 
 window.sendMessage = async (preset, spoken) => {
@@ -396,14 +422,14 @@ window.sendMessage = async (preset, spoken) => {
     preparing = true;
     const draft = await takeDraft(typeof preset === 'string' ? preset : null).finally(() => { preparing = false; });
     if (!draft) return;
-    const { chatId, message, image } = draft;
+    const { chatId, message, image, search, label } = draft;
 
-    const question = addMessageToUI('user', message, { image });
+    const question = addMessageToUI('user', label + message, { image });
     // Saved in the background so the AI request is not delayed.
-    const saved = saveChatMessage(chatId, 'user', image ? `[gambar] ${message}` : message);
+    const saved = saveChatMessage(chatId, 'user', image ? `[gambar] ${message}` : label + message);
     question.saved = saved.then((id) => { question.dataset.docId = id || ''; });
 
-    if (!image && isInsult(message)) {
+    if (!image && !label && isInsult(message)) {
         const roast = ROASTS[Math.floor(Math.random() * ROASTS.length)];
         const node = addMessageToUI('bot', roast);
         await saved;
@@ -411,8 +437,8 @@ window.sendMessage = async (preset, spoken) => {
         return;
     }
 
-    const recalled = image ? null : recallImage(chatId);
-    await streamReply(chatId, image || recalled, saved, !!recalled);
+    const recalled = image || search || chatDocuments.has(chatId) ? null : recallImage(chatId);
+    await streamReply(chatId, image || recalled, saved, !!recalled, search);
     if (!('ontouchstart' in window)) $('chat-input').focus();
 };
 
@@ -442,7 +468,12 @@ window.editMessage = async (button) => {
         showImagePreview();
     }
     const input = $('chat-input');
-    input.value = question.dataset.raw.replace(/^\[gambar\] /, '');
+    input.value = question.dataset.raw.replace(/^\[(gambar|dokumen: [^\]]*)\] /, '');
+    const file = chatDocuments.get(chatId);
+    if (file && question.dataset.raw.startsWith('[dokumen: ')) {
+        file.announced = false;
+        showDocument();
+    }
     resizeInput();
     input.focus();
 };
@@ -486,12 +517,13 @@ document.addEventListener('dragover', (event) => { if (hasFiles(event)) event.pr
 document.addEventListener('drop', (event) => {
     if (!hasFiles(event)) return;
     event.preventDefault();   // otherwise the browser leaves the page to show the file
-    attachImage(event.dataTransfer.files[0]);
+    attachFile(event.dataTransfer.files[0]);
 });
 
 document.addEventListener('keydown', (event) => {
     if (!currentUser) return;
     if (event.key === 'Escape') {
+        closeAbout();
         voiceChat.stop();
         activeRequest?.abort();
     }
@@ -531,21 +563,25 @@ function errorText(status, info) {
             ? `gw lagi kewalahan. coba lagi ${info.retryAfter} detik lagi.`
             : 'aduh, jatah AI gratis lagi abis. coba lagi ntar deh.';
     }
-    if (info?.code === 'daily_limit') return 'jatah lu hari ini udah abis. besok lagi ya, gw mau tidur.';
+    if (info?.code === 'search_limit') return 'jatah cari di internet hari ini udah abis. tanya biasa aja ya.';
+    if (info?.code === 'daily_limit')return 'jatah lu hari ini udah abis. besok lagi ya, gw mau tidur.';
     if (info?.code === 'guest_limit') return 'jatah tamu hari ini udah abis. buka menu, tekan "Simpan chat dengan Google", biar bisa lanjut.';
     if (status === 429) return `pelan-pelan napa. tunggu ${info?.retryAfter || 60} detik.`;
     if (status === 401) return 'sesi lu abis. logout terus masuk lagi deh.';
     if (info?.code === 'bad_image') return 'gambarnya kegedean atau gak kebaca. ganti yang lain deh.';
+    if (info?.code === 'bad_document') return 'dokumennya gak kebaca. lampirin lagi deh.';
     return 'males banget, error nih. coba lagi deh.';
 }
 
 // Returns true when a reply (complete or stopped half-way) was received.
-async function streamReply(chatId, image, previousSave, recall = false) {
+async function streamReply(chatId, image, previousSave, recall = false, search = false) {
     const controller = new AbortController();
     activeRequest = controller;
     setBusy(true);
     const history = collectHistory();
     const typing = addTypingIndicator();
+    if (search) typing.insertAdjacentHTML('beforeend', '<span class="typing-note">lagi nyari di internet...</span>');
+    const file = image || search ? null : chatDocuments.get(chatId);
     const container = $('chat-messages');
     let node = null;
     let fullText = '';
@@ -572,7 +608,13 @@ async function streamReply(chatId, image, previousSave, recall = false) {
         const response = await fetch(CHAT_URL, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-            body: JSON.stringify({ messages: history, ...(image && { image, recall }) }),
+            body: JSON.stringify({
+                messages: history,
+                ...(image && { image, recall }),
+                ...(search && { search }),
+                ...(file && { document: { name: file.name, text: file.text } }),
+                ...(about && { about })
+            }),
             signal: controller.signal
         });
         if (!response.ok) {
@@ -639,8 +681,10 @@ window.regenerateReply = async (button) => {
     const usesImage = !recall || lastImage?.followUps < IMAGE_FOLLOW_UPS;
     const image = usesImage && lastImage?.chatId === chatId ? lastImage.data : null;
 
+    // An answer that came with sources was a web search, so search again.
+    const search = node.dataset.raw.includes('\n\nSumber:\n');
     node.remove();
-    const ok = await streamReply(chatId, image, undefined, recall);
+    const ok = await streamReply(chatId, search ? null : image, undefined, recall, search);
     await node.saved;   // the old answer may still have been on its way to the database
     const oldId = node.dataset.docId;
     if (getCurrentChatId() !== chatId) return;
@@ -796,7 +840,8 @@ async function saveChatMessage(chatId, sender, message) {
             // The first user message becomes the chat title
             const snapshot = await getDocs(query(collection(db, 'chats', chatId, 'messages'), where('sender', '==', 'user')));
             if (snapshot.size === 1) {
-                const title = message.length > 50 ? message.substring(0, 50) + '...' : message;
+                const asked = message.replace(/^\[(gambar|dokumen: [^\]]*)\] /, '');
+                const title = asked.length > 50 ? asked.substring(0, 50) + '...' : asked;
                 await updateDoc(doc(db, 'chats', chatId), { title });
                 if (getCurrentChatId() === chatId) $('chat-title').textContent = title;
                 await loadAllChats();
@@ -825,6 +870,7 @@ async function showChat(chatId) {
     const token = ++loadToken;
     activeRequest?.abort();
     swapDraft(chatId);
+    showDocument(chatId);
     const container = $('chat-messages');
     container.innerHTML = '';
     try {
@@ -903,7 +949,101 @@ window.removeImage = () => {
     showImagePreview();
 };
 
-$('image-input').addEventListener('change', (event) => attachImage(event.target.files[0]));
+// ========== DOCUMENTS, WEB SEARCH, ABOUT ME ==========
+
+const DOCUMENT_ERRORS = {
+    type: 'Berkas ini belum bisa dibaca. Kirim foto, PDF, atau teks (txt, md, csv, kode).',
+    size: 'Berkasnya terlalu besar (maksimal 10 MB).',
+    empty: 'Tidak ada tulisan yang bisa dibaca. Kalau ini PDF hasil pindai, kirim foto halamannya.'
+};
+
+function showDocument(chatId = getCurrentChatId()) {
+    const file = chatDocuments.get(chatId || '') || chatDocuments.get('');
+    const chip = $('doc-chip');
+    chip.hidden = !file;
+    if (!file) return;
+    $('doc-name').textContent = file.name;
+    $('doc-note').textContent = file.truncated ? 'hanya bagian awal yang dibaca'
+        : file.announced ? 'masih dibaca' : 'siap ditanya';
+}
+
+async function attachFile(file) {
+    if (!file) return;
+    if (file.type.startsWith('image/')) return attachImage(file);
+    const chatId = getCurrentChatId() || '';
+    const chip = $('doc-chip');
+    chip.hidden = false;
+    $('doc-name').textContent = file.name;
+    $('doc-note').textContent = 'membaca...';
+    try {
+        const read = await readDocument(file);
+        chatDocuments.set(chatId, read);
+        pendingImage = lastImage = null;
+        showImagePreview();
+        setSearch(false);
+        $('chat-input').focus();
+    } catch (error) {
+        console.warn('Could not read the file', error);
+        alert(DOCUMENT_ERRORS[error.code] || 'Berkas ini tidak bisa dibaca. Cek koneksi, lalu coba lagi.');
+    } finally {
+        $('image-input').value = '';
+        showDocument();
+    }
+}
+
+window.removeDocument = () => {
+    chatDocuments.delete(getCurrentChatId() || '');
+    chatDocuments.delete('');
+    showDocument();
+};
+
+function setSearch(on) {
+    searchOn = on;
+    const button = $('btn-search');
+    button.classList.toggle('is-active', on);
+    button.setAttribute('aria-pressed', String(on));
+    $('chat-input').placeholder = on ? 'Cari di internet...' : 'Tulis pesan...';
+}
+window.toggleSearch = () => {
+    setSearch(!searchOn);
+    $('chat-input').focus();
+};
+
+// Kept with the account, so it follows the user to another device.
+async function loadAbout(user) {
+    about = '';
+    if (!user) return;
+    try {
+        const data = (await getDoc(doc(db, 'users', user.uid))).data();
+        if (currentUser?.uid === user.uid && typeof data?.about === 'string') about = data.about;
+    } catch (error) {
+        console.warn('Could not load the profile note', error);
+    }
+}
+
+function closeAbout() {
+    $('about-box').hidden = true;
+}
+window.closeAbout = closeAbout;
+window.openAbout = () => {
+    $('about-text').value = about;
+    $('about-box').hidden = false;
+    if (window.innerWidth <= 1024) $('chat-sidebar').classList.add('collapsed');
+    $('about-text').focus();
+};
+window.saveAbout = async () => {
+    const text = $('about-text').value.trim().slice(0, 500);
+    closeAbout();
+    about = text;
+    try {
+        await setDoc(doc(db, 'users', currentUser.uid), { about: text }, { merge: true });
+    } catch (error) {
+        console.warn('Could not save the profile note', error);
+        alert('Tidak tersimpan. Catatan ini hanya dipakai sampai halaman ditutup.');
+    }
+};
+
+$('image-input').addEventListener('change', (event) => attachFile(event.target.files[0]));
 $('chat-input').addEventListener('paste', (event) => {
     const file = [...event.clipboardData.files].find((f) => f.type.startsWith('image/'));
     if (file) {

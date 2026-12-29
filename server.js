@@ -9,12 +9,13 @@ const { buildTargets, openStream } = require('./lib/ai');
 const { createVerifier } = require('./lib/auth');
 const { buildConversation, BadRequest } = require('./lib/chat');
 const { createLimiter } = require('./lib/limit');
+const { searchTargets, createAnswerFilter } = require('./lib/search');
 const { transcribe, extensionFor } = require('./lib/transcribe');
 
 // Only these files are ever served, so .env and source code stay private.
 const PUBLIC_FILES = [
     'index.html', 'dashboard.html', 'styles.css', 'app.js', 'chat-manager.js',
-    'tracking.js', 'markdown.js', 'sse.js', 'voice.js', 'toxic.js', 'privacy.html', 'sw.js', 'manifest.webmanifest',
+    'tracking.js', 'markdown.js', 'sse.js', 'voice.js', 'documents.js', 'toxic.js','privacy.html', 'sw.js', 'manifest.webmanifest',
     'IMG_20241005_231150.jpg', 'icons/icon-192.png', 'icons/icon-512.png',
     'icons/icon-maskable-512.png', 'icons/screen-hp.jpg', 'icons/screen-laptop.jpg'
 ];
@@ -38,6 +39,12 @@ function createApp({ env = process.env, verifyToken, fetchImpl, log = console } 
     const perDay = createLimiter({ windowMs: 86400000, max: Number(env.DAILY_PER_USER) || 80 });
     const guestPerIp = createLimiter({ windowMs: 86400000, max: Number(env.GUEST_DAILY_PER_IP) || 15 });
     const guestTotal = createLimiter({ windowMs: 86400000, max: Number(env.GUEST_DAILY_TOTAL) || 50 });
+
+    // Groq gives about a hundred free web searches a day per model, so they are rationed
+    const searchDay = createLimiter({ windowMs: 86400000, max: Number(env.DAILY_SEARCH_PER_USER) || 10 });
+    const searchTotal = createLimiter({ windowMs: 86400000, max: Number(env.DAILY_SEARCH_TOTAL) || 90 });
+    const guestSearchPerIp = createLimiter({ windowMs: 86400000, max: Number(env.GUEST_DAILY_SEARCH_PER_IP) || 3 });
+    const guestSearchTotal = createLimiter({ windowMs: 86400000, max: Number(env.GUEST_DAILY_SEARCH_TOTAL) || 20 });
 
     // Recordings have their own allowance, so talking does not use up the chat limit
     const voiceMinute = createLimiter({ windowMs: 60000, max: Number(env.VOICE_PER_USER) || 12 });
@@ -101,7 +108,8 @@ function createApp({ env = process.env, verifyToken, fetchImpl, log = console } 
             throw error;
         }
 
-        const targets = buildTargets(env, { vision: conversation.vision });
+        const all = buildTargets(env, { vision: conversation.vision });
+        const targets = conversation.search ? searchTargets(all) : all;
         if (!targets.length) return res.status(500).json({ error: 'Server is missing GROQ_API_KEY' });
 
         const day = perDay(req.uid);
@@ -111,6 +119,16 @@ function createApp({ env = process.env, verifyToken, fetchImpl, log = console } 
             let allowance = guestPerIp(req.ip || 'unknown');
             if (allowance.allowed) allowance = guestTotal('all');
             if (!allowance.allowed) return tooMany(res, allowance.retryAfter, 'guest_limit');
+        }
+        if (conversation.search) {
+            // In order, so the shared total only counts people who are within their own limit
+            const checks = [() => searchDay(req.uid),
+                ...(req.guest ? [() => guestSearchPerIp(req.ip || 'unknown'), () => guestSearchTotal('all')] : []),
+                () => searchTotal('all')];
+            for (const check of checks) {
+                const allowance = check();
+                if (!allowance.allowed) return tooMany(res, allowance.retryAfter, 'search_limit');
+            }
         }
 
         // Stop paying for tokens when the user presses Stop or closes the page.
@@ -124,7 +142,8 @@ function createApp({ env = process.env, verifyToken, fetchImpl, log = console } 
         // the new question is still worth answering without it.
         if (!result.ok && conversation.vision && req.body.recall === true && !abort.signal.aborted) {
             result = await openStream({
-                targets: buildTargets(env), messages: buildConversation({ messages: req.body.messages }).messages,
+                targets: buildTargets(env),
+                messages: buildConversation({ messages: req.body.messages, about: req.body.about }).messages,
                 signal: abort.signal, fetchImpl, log
             });
         }
@@ -142,7 +161,10 @@ function createApp({ env = process.env, verifyToken, fetchImpl, log = console } 
             if (!abort.signal.aborted) log.error(`Stream broke: ${error.message}`);
             res.end();
         });
-        body.pipe(res);
+        if (!conversation.search) return body.pipe(res);
+        const filter = createAnswerFilter();
+        body.on('data', (chunk) => res.write(filter.feed(chunk)));
+        body.on('end', () => res.end(filter.end()));
     });
 
     app.options('/api/transcribe', corsCheck);
